@@ -14,7 +14,22 @@ public sealed record GetTransactionsQuery(
     string? ToExclusive = null,
     string? Search = null,
     string? Page = null,
-    string? PageSize = null) : IRequest<GetTransactionsQueryResult>;
+    string? PageSize = null) : IRequest<GetTransactionsQueryResult>
+{
+    // A lista compartilha somente os seis filtros de domínio; a paginação permanece na fronteira deste caso de uso.
+    public TransactionQueryFilterInput FilterInput => new(
+        UserId, CardId, CategoryId, Situation, From, ToExclusive, Search);
+}
+
+// A forma textual comum impede que lista, dashboard e exportação discordem na interpretação dos filtros.
+public sealed record TransactionQueryFilterInput(
+    Guid UserId,
+    string? CardId = null,
+    string? CategoryId = null,
+    string? Situation = null,
+    string? From = null,
+    string? ToExclusive = null,
+    string? Search = null);
 
 // A query validada carrega o titular e a conexão resolvidos para reutilizar os mesmos limites no reader de movimentos.
 public sealed record ValidatedTransactionsQuery(
@@ -98,7 +113,7 @@ public interface ITransactionCardOwnershipReader
         CancellationToken cancellationToken);
 }
 
-// Valida forma, limites e intervalos sem depender de acesso ao banco ou de qualquer interpretação financeira.
+// Valida filtros comuns e paginação separadamente para não acoplar seleções sem página à lista.
 public static class TransactionQueryFilterValidator
 {
     public const int DefaultPage = 1;
@@ -107,7 +122,7 @@ public static class TransactionQueryFilterValidator
     public const int MaximumSearchLength = 200;
 
     public static bool TryValidate(
-        GetTransactionsQuery request,
+        TransactionQueryFilterInput request,
         out ValidatedTransactionQueryFilters? filters)
     {
         filters = null;
@@ -117,9 +132,6 @@ public static class TransactionQueryFilterValidator
             || !TryParseSituation(request.Situation, out var situation)
             || !TryParseDate(request.From, out var from)
             || !TryParseDate(request.ToExclusive, out var toExclusive)
-            || !TryParsePage(request.Page, DefaultPage, out var page)
-            || !TryParsePage(request.PageSize, DefaultPageSize, out var pageSize)
-            || pageSize > MaximumPageSize
             || (from.HasValue && toExclusive.HasValue && toExclusive.Value <= from.Value)
             || (request.Search?.Length ?? 0) > MaximumSearchLength)
         {
@@ -135,10 +147,22 @@ public static class TransactionQueryFilterValidator
             situation,
             from,
             toExclusive,
-            search,
-            page,
-            pageSize);
+            search);
         return true;
+    }
+
+    // Lista e dashboard mantêm limites paginados, enquanto exportação recusa os parâmetros em vez de herdá-los.
+    public static bool TryValidatePagination(
+        string? pageValue,
+        string? pageSizeValue,
+        out int page,
+        out int pageSize)
+    {
+        page = DefaultPage;
+        pageSize = DefaultPageSize;
+        return TryParsePage(pageValue, DefaultPage, out page)
+            && TryParsePage(pageSizeValue, DefaultPageSize, out pageSize)
+            && pageSize <= MaximumPageSize;
     }
 
     // Somente parâmetros omitidos são opcionais; texto inválido não se transforma silenciosamente em ausência.
@@ -196,7 +220,7 @@ public static class TransactionQueryFilterValidator
     }
 }
 
-// O parser retorna critérios sem conexão, que só é anexada depois da resolução de titularidade no banco.
+// O parser retorna somente filtros tipados; conexão e paginação são anexadas nos casos de uso apropriados.
 public sealed record ValidatedTransactionQueryFilters(
     Guid UserId,
     Guid? CardId,
@@ -204,9 +228,7 @@ public sealed record ValidatedTransactionQueryFilters(
     TransactionSituation? Situation,
     DateOnly? From,
     DateOnly? ToExclusive,
-    string? Search,
-    int Page,
-    int PageSize);
+    string? Search);
 
 // A query resolve conexão própria e, quando pedido, confirma posse do cartão antes de liberar os filtros ao reader.
 public sealed class GetTransactionsQueryHandler(
@@ -219,7 +241,10 @@ public sealed class GetTransactionsQueryHandler(
         GetTransactionsQuery request,
         CancellationToken cancellationToken)
     {
-        if (!TransactionQueryFilterValidator.TryValidate(request, out var filters) || filters is null)
+        if (!TransactionQueryFilterValidator.TryValidate(request.FilterInput, out var filters)
+            || filters is null
+            || !TransactionQueryFilterValidator.TryValidatePagination(
+                request.Page, request.PageSize, out var pageNumber, out var pageSize))
         {
             return new GetTransactionsQueryResult(TransactionsQueryStatus.InvalidRequest);
         }
@@ -244,8 +269,8 @@ public sealed class GetTransactionsQueryHandler(
             filters.From,
             filters.ToExclusive,
             filters.Search,
-            filters.Page,
-            filters.PageSize);
+            pageNumber,
+            pageSize);
 
         // Só critérios validados e vinculados à conexão própria chegam ao reader da página persistida.
         var page = await movementReader.ReadAsync(validatedQuery, cancellationToken);

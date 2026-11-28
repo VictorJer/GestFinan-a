@@ -11,7 +11,12 @@ public sealed record GetTransactionDashboardQuery(
     string? Situation = null,
     string? From = null,
     string? ToExclusive = null,
-    string? Search = null) : IRequest<GetTransactionDashboardQueryResult>;
+    string? Search = null) : IRequest<GetTransactionDashboardQueryResult>
+{
+    // O dashboard recebe diretamente os filtros comuns, sem construir uma consulta de lista paginada.
+    public TransactionQueryFilterInput FilterInput => new(
+        UserId, CardId, CategoryId, Situation, From, ToExclusive, Search);
+}
 
 // Os filtros normalizados carregam somente o universo autorizado e não contêm paginação nem valor monetário.
 public sealed record ValidatedTransactionDashboardQuery(
@@ -40,16 +45,8 @@ public sealed class GetTransactionDashboardQueryHandler(
         GetTransactionDashboardQuery request,
         CancellationToken cancellationToken)
     {
-        // A lista de filtros é adaptada ao validador existente sem aceitar page/pageSize do dashboard.
-        var filterRequest = new GetTransactionsQuery(
-            request.UserId,
-            request.CardId,
-            request.CategoryId,
-            request.Situation,
-            request.From,
-            request.ToExclusive,
-            request.Search);
-        if (!TransactionQueryFilterValidator.TryValidate(filterRequest, out var filters) || filters is null)
+        // O dashboard usa o parser comum sem introduzir defaults ou limites de paginação da lista.
+        if (!TransactionQueryFilterValidator.TryValidate(request.FilterInput, out var filters) || filters is null)
         {
             return new GetTransactionDashboardQueryResult(TransactionsQueryStatus.InvalidRequest);
         }

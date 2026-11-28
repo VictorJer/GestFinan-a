@@ -45,6 +45,7 @@ public sealed class ExplorationTests
             new[]
             {
                 "/health", "/api/auth/login", "/api/auth/logout", "/api/cards", "/api/transactions",
+                "/api/transactions/export", // A exportação FNR-031 publica CSV protegido sem paginação.
                 "/api/dashboard", // O resumo FNR-018 é uma operação protegida própria, sem paginação.
                 "/api/categories", // O catálogo autenticado FNR-016 agora integra a superfície OpenAPI.
                 "/api/transactions/{id}/annotation", // A edição protegida FNR-017 também integra o contrato publicado.
@@ -64,6 +65,7 @@ public sealed class ExplorationTests
             ("/api/auth/logout", "post"),
             ("/api/cards", "get"),
             ("/api/transactions", "get"),
+            ("/api/transactions/export", "get"),
             ("/api/dashboard", "get"),
             ("/api/transactions/{id}/annotation", "patch"),
             ("/api/categories", "get"),

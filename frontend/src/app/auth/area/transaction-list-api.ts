@@ -1,6 +1,6 @@
-import { HttpClient, HttpParams } from '@angular/common/http';
+import { HttpClient, HttpParams, HttpResponse } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
-import { defer, map, Observable, throwError } from 'rxjs';
+import { catchError, defer, from, map, Observable, switchMap, throwError } from 'rxjs';
 import { NORMALIZED_API_BASE_URL, NormalizedApiBaseUrl } from '../../api-base-url.token';
 import { LocalSessionRequiredError } from '../api-auth.interceptor';
 import { SessionService } from '../session';
@@ -17,6 +17,12 @@ export interface TransactionListFilters {
   readonly page?: number;
   readonly pageSize?: number;
 }
+
+/** Limita a exportação aos filtros da seleção, sem aceitar propriedades de paginação. */
+export type TransactionExportFilters = Pick<
+  TransactionListFilters,
+  'cardId' | 'categoryId' | 'situation' | 'from' | 'toExclusive' | 'search'
+>;
 
 /** Representa os campos próprios de cada movimento, sem valores derivados ou payload externo. */
 export interface TransactionMovement {
@@ -121,6 +127,14 @@ export class TransactionListPayloadError extends Error {
   }
 }
 
+// Erro fixo para CSV incompatível; bytes, cabeçalhos remotos e detalhes do navegador não são propagados.
+export class TransactionExportPayloadError extends Error {
+  constructor() {
+    super('A API retornou um arquivo CSV em formato não reconhecido.');
+    this.name = 'TransactionExportPayloadError';
+  }
+}
+
 // Erro local seguro para impedir corpos de escrita vazios, inválidos ou com campos não permitidos.
 export class TransactionListRequestError extends Error {
   constructor() {
@@ -149,6 +163,32 @@ export class TransactionListApi {
     filters: TransactionListFilters,
   ): Observable<SessionScopedResponse<TransactionPage>> {
     return this.get('transactions', parseTransactionPage, createQueryParams(filters));
+  }
+
+  // Baixa o conjunto filtrado inteiro como Blob e só o entrega após validar o contrato CSV.
+  exportTransactions(filters: TransactionExportFilters): Observable<SessionScopedResponse<Blob>> {
+    return defer(() => {
+      const activeSession = this.session.currentSession();
+      if (activeSession === null) {
+        return throwError(() => new LocalSessionRequiredError());
+      }
+
+      if (this.apiBase === null) {
+        return throwError(() => new TransactionListApiConfigurationError());
+      }
+
+      const url = buildApiUrl(this.apiBase, 'transactions/export');
+      const params = createTransactionExportQueryParams(filters);
+      return this.http
+        .get(url, { params, observe: 'response', responseType: 'blob' })
+        .pipe(
+          switchMap((response) =>
+            validateTransactionExportResponse(response).pipe(
+              map((blob) => ({ generation: activeSession.generation, value: blob })),
+            ),
+          ),
+        );
+    });
   }
 
   // Lê categorias próprias e a opção virtual sem categoria, sem consultar dados da conexão financeira.
@@ -312,6 +352,80 @@ function createQueryParams(filters: TransactionListFilters): HttpParams {
   }
 
   return params;
+}
+
+// Allowlist explícita mantém paginação e propriedades extras fora da exportação não paginada.
+function createTransactionExportQueryParams(filters: TransactionExportFilters): HttpParams {
+  const allowedFilters = [
+    'cardId',
+    'categoryId',
+    'situation',
+    'from',
+    'toExclusive',
+    'search',
+  ] as const;
+  let params = new HttpParams();
+  for (const name of allowedFilters) {
+    const value = filters[name];
+    if (value !== undefined) {
+      params = params.set(name, value);
+    }
+  }
+
+  return params;
+}
+
+const TRANSACTION_EXPORT_HEADER_PREFIX = [
+  0xef,
+  0xbb,
+  0xbf,
+  ...Array.from(
+    'descricao;dataOriginal;dataTecnica;valor;moeda;natureza;situacao;categoria;observacao',
+    (character) => character.charCodeAt(0),
+  ),
+  0x0d,
+  0x0a,
+];
+
+// Confere status, MIME e bytes iniciais antes de entregar um arquivo privado ao chamador.
+function validateTransactionExportResponse(response: HttpResponse<Blob>): Observable<Blob> {
+  const body = response.body;
+  if (
+    response.status !== 200 ||
+    body === null ||
+    typeof body.slice !== 'function' ||
+    !Number.isInteger(body.size) ||
+    body.size < TRANSACTION_EXPORT_HEADER_PREFIX.length ||
+    !isTransactionExportContentType(response.headers.get('Content-Type'))
+  ) {
+    return throwError(() => new TransactionExportPayloadError());
+  }
+
+  // A leitura do prefixo é limitada ao cabeçalho; o restante do arquivo permanece no Blob do navegador.
+  return defer(() =>
+    from(body.slice(0, TRANSACTION_EXPORT_HEADER_PREFIX.length).arrayBuffer()),
+  ).pipe(
+    map((buffer) => {
+      const bytes = new Uint8Array(buffer);
+      const matchesHeader = TRANSACTION_EXPORT_HEADER_PREFIX.every(
+        (expectedByte, index) => bytes[index] === expectedByte,
+      );
+      if (bytes.length !== TRANSACTION_EXPORT_HEADER_PREFIX.length || !matchesHeader) {
+        throw new TransactionExportPayloadError();
+      }
+
+      return body;
+    }),
+    catchError(() => throwError(() => new TransactionExportPayloadError())),
+  );
+}
+
+// Exige o tipo e o charset publicados pelo endpoint, sem aceitar tipos genéricos ou conteúdo HTML.
+function isTransactionExportContentType(contentType: string | null): boolean {
+  return (
+    contentType !== null &&
+    /^text\/csv\s*;\s*charset\s*=\s*(?:utf-8|"utf-8")\s*$/i.test(contentType)
+  );
 }
 
 // Usa a URL normalizada do build e preserva eventual prefixo de proxy sem fallback de origem.

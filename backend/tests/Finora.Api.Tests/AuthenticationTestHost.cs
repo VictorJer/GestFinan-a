@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.ComponentModel.DataAnnotations;
+using System.Data.Common;
 using System.Security.Claims;
 using Finora.Api.Authentication;
 using Finora.Application.Authentication;
@@ -263,6 +264,12 @@ public sealed class ExceptionProbeController : ControllerBase
     [HttpGet("unavailable")]
     public IActionResult Unavailable() => throw new AuthenticationUnavailableException();
 
+    // Reproduz o wrapper do EF Core ao abrir o PostgreSQL e confirma 503 sem refletir a cadeia causal.
+    [HttpGet("wrapped-unavailable")]
+    public IActionResult WrappedUnavailable() => throw new InvalidOperationException(
+        "wrapper-sentinel",
+        new SyntheticDatabaseUnavailableException());
+
     // O status sintético verifica cabeçalhos CORS em 429 sem alegar que o rate limiter já esteja conectado.
     [HttpGet("rate-limited")]
     public IActionResult RateLimited() => StatusCode(StatusCodes.Status429TooManyRequests);
@@ -283,6 +290,12 @@ public sealed class ExceptionProbeController : ControllerBase
         await Response.WriteAsync("partial-response");
         await Response.Body.FlushAsync();
         throw new InvalidOperationException("password-sentinel token-sentinel SQL-sentinel provider-sentinel");
+    }
+
+    // A exceção tipada simula Npgsql sem depender de conexão ou de uma instância de banco no host HTTP.
+    private sealed class SyntheticDatabaseUnavailableException : DbException
+    {
+        public SyntheticDatabaseUnavailableException() : base("database-provider-sentinel") { }
     }
 }
 

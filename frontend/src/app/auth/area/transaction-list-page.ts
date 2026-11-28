@@ -1,3 +1,4 @@
+import { DOCUMENT } from '@angular/common';
 import { Component, computed, effect, inject, OnDestroy, OnInit, signal } from '@angular/core';
 import { Subscription } from 'rxjs';
 import { SessionService } from '../session';
@@ -11,7 +12,11 @@ import {
   TransactionListApi,
   TransactionMovement,
 } from './transaction-list-api';
-import { TransactionListFilterDraft, TransactionListStateService } from './transaction-list-state';
+import {
+  TransactionExportFailure,
+  TransactionListFilterDraft,
+  TransactionListStateService,
+} from './transaction-list-state';
 import {
   RecurrenceCandidateReview,
   RecurrenceRequestFailure,
@@ -44,6 +49,7 @@ interface NoteEditState {
 })
 export class TransactionListPage implements OnInit, OnDestroy {
   private readonly session = inject(SessionService);
+  private readonly document = inject(DOCUMENT);
   private readonly cardsApi = inject(CardConnectionApi);
   private readonly listApi = inject(TransactionListApi);
   private readonly listState = inject(TransactionListStateService);
@@ -56,6 +62,8 @@ export class TransactionListPage implements OnInit, OnDestroy {
   private readonly noteEdits = signal<Readonly<Record<string, NoteEditState>>>({});
 
   readonly state = this.listState.view;
+  // A exportação tem estado independente da leitura e só expõe progresso da geração atual.
+  readonly exportDownload = this.listState.exportDownload;
   // A projeção de recorrência é lida separadamente e vinculada à mesma geração de sessão.
   readonly recurrence = this.recurrenceReviewState.view;
   // Associa cada candidato ao primeiro movimento relacionado presente no snapshot visível.
@@ -174,6 +182,35 @@ export class TransactionListPage implements OnInit, OnDestroy {
   ngOnDestroy(): void {
     this.cancelOptionReads();
     this.listState.cancelPendingRead();
+    this.listState.cancelPendingExport();
+  }
+
+  // Envia somente filtros já aplicados; a paginação e o rascunho não participam do arquivo.
+  exportAppliedTransactions(): void {
+    this.listState.exportAppliedSelection((blob) => this.downloadCsv(blob));
+  }
+
+  // Traduz estados allowlisted em orientação fixa sem exibir erro, corpo ou detalhe remoto.
+  exportFailureMessage(failure: TransactionExportFailure | null): string {
+    switch (failure) {
+      case 'forbidden':
+        return 'Esta sessão não tem permissão para exportar estes movimentos.';
+      case 'unauthorized':
+      case 'stale':
+        return 'A sessão mudou ou expirou. Entre novamente antes de exportar.';
+      case 'network':
+        return 'Não foi possível conectar à API.';
+      case 'unavailable':
+        return 'A API está temporariamente indisponível.';
+      case 'invalid-response':
+        return 'A resposta da API não foi reconhecida como CSV; nenhum arquivo foi baixado.';
+      case 'configuration':
+        return 'A API não está configurada neste ambiente.';
+      case 'download-failed':
+        return 'O navegador não conseguiu iniciar o download. Tente novamente.';
+      default:
+        return 'Não foi possível exportar a seleção. Revise os filtros e tente novamente.';
+    }
   }
 
   // Encaminha um único campo do formulário ao rascunho; a API só é consultada ao aplicar filtros.
@@ -825,6 +862,33 @@ export class TransactionListPage implements OnInit, OnDestroy {
     }
 
     return `Janela confirmada: ${coverage.lastSuccessfulWindow.requestedFrom} até ${coverage.lastSuccessfulWindow.requestedToExclusive ?? 'sem data final'}; cobertura ${this.coverageLabel(coverage.lastSuccessfulWindow.coverageState)}.`;
+  }
+
+  // Usa URL local e âncora fora da ordem de foco; a referência é revogada mesmo se o clique falhar.
+  private downloadCsv(blob: Blob): void {
+    const browser = this.document.defaultView;
+    if (
+      browser === null ||
+      typeof browser.URL.createObjectURL !== 'function' ||
+      typeof browser.URL.revokeObjectURL !== 'function'
+    ) {
+      throw new Error('O navegador não oferece suporte ao download local.');
+    }
+
+    const objectUrl = browser.URL.createObjectURL(blob);
+    let link: HTMLAnchorElement | null = null;
+    try {
+      link = this.document.createElement('a');
+      link.href = objectUrl;
+      link.download = 'movimentos.csv';
+      link.tabIndex = -1;
+      link.setAttribute('aria-hidden', 'true');
+      this.document.body.appendChild(link);
+      link.click();
+    } finally {
+      link?.remove();
+      browser.URL.revokeObjectURL(objectUrl);
+    }
   }
 
   // Substitui leituras de opções ao repetir, mantendo seu resultado amarrado à geração que as iniciou.

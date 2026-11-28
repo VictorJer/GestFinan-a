@@ -253,16 +253,68 @@
           Resultado da consulta
         </h2>
       </div>
-      @if (state().snapshot; as snapshot) {
-        <p
-          class="rounded-finora-control bg-finora-lavender px-3 py-1.5 text-sm font-semibold text-finora-brand"
+      <div class="flex flex-wrap items-center gap-3">
+        @if (state().snapshot; as snapshot) {
+          <p
+            class="rounded-finora-control bg-finora-lavender px-3 py-1.5 text-sm font-semibold text-finora-brand"
+          >
+            {{ snapshot.response.filteredCount }}
+            {{ snapshot.response.filteredCount === 1 ? 'movimento' : 'movimentos' }} no conjunto
+            filtrado
+          </p>
+        }
+        <!-- O controle nativo mantém teclado e foco; repetir durante o progresso substitui o GET anterior. -->
+        <button
+          id="export-transactions-csv"
+          type="button"
+          aria-describedby="transaction-export-help"
+          [attr.aria-busy]="exportDownload().status === 'loading'"
+          [disabled]="state().generation === null"
+          class="min-h-11 rounded-finora-control border border-finora-line bg-white px-4 py-2 text-sm font-semibold outline-finora-brand focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+          (click)="exportAppliedTransactions()"
         >
-          {{ snapshot.response.filteredCount }}
-          {{ snapshot.response.filteredCount === 1 ? 'movimento' : 'movimentos' }} no conjunto
-          filtrado
-        </p>
-      }
+          @switch (exportDownload().status) {
+            @case ('loading') {
+              Preparando CSV…
+            }
+            @case ('downloaded') {
+              Baixar CSV novamente
+            }
+            @case ('error') {
+              Tentar exportação novamente
+            }
+            @default {
+              Baixar seleção em CSV
+            }
+          }
+        </button>
+      </div>
     </div>
+
+    <!-- O arquivo cobre todas as páginas dos filtros aplicados, sem alegar histórico bancário integral. -->
+    <p id="transaction-export-help" class="mb-4 text-sm leading-6 text-finora-muted">
+      O CSV usa os filtros aplicados, independentemente da página atual. Uma seleção vazia produz
+      apenas o cabeçalho e não confirma ausência de movimentos na origem nem cobertura integral.
+    </p>
+    @if (exportDownload().status === 'loading') {
+      <p class="mb-4 text-sm text-finora-muted" role="status" aria-live="polite">
+        Preparando o CSV da seleção aplicada…
+      </p>
+    }
+    @if (exportDownload().status === 'downloaded') {
+      <p class="mb-4 text-sm text-finora-muted" role="status" aria-live="polite">
+        Download de movimentos.csv iniciado para os filtros aplicados.
+      </p>
+    }
+    @if (exportDownload().status === 'error') {
+      <p
+        class="mb-4 rounded-finora-control border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-950"
+        role="alert"
+        aria-live="polite"
+      >
+        {{ exportFailureMessage(exportDownload().failure) }}
+      </p>
+    }
 
     @if (state().status === 'loading') {
       <p class="py-4 text-sm text-finora-muted" role="status" aria-live="polite">

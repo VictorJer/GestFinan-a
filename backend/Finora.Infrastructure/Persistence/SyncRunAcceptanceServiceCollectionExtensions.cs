@@ -15,6 +15,8 @@ public static class SyncRunAcceptanceServiceCollectionExtensions
         services.AddScoped<ICurrentCardsReader, CurrentCardsReader>();
         services.AddScoped<ITransactionCardOwnershipReader, TransactionCardOwnershipReader>();
         services.AddScoped<ITransactionMovementReader, TransactionMovementReader>();
+        // A enumeração integral compartilha o DbContext autenticado e mantém uma transação snapshot por exportação.
+        services.AddScoped<ITransactionExportReader, TransactionExportReader>();
         // A recorrência persiste candidatos/decisões à parte; nenhum endpoint é exposto por este registro.
         services.AddScoped<ITransactionRecurrenceStore, TransactionRecurrenceStore>();
         // A leitura agregada é somente leitura e compartilha o contexto scoped da conexão autenticada.

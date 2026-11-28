@@ -9,6 +9,7 @@ import { vi } from 'vitest';
 
 const API_BASE = 'https://api.example.test/proxy/';
 const TRANSACTIONS_URL = `${API_BASE}api/transactions`;
+const TRANSACTION_EXPORT_URL = `${TRANSACTIONS_URL}/export`;
 const CARD_ID = '2a990192-cb59-43eb-8520-cfef6a0e3e40';
 const CATEGORY_ID = '6e209084-7488-4d97-930f-10f52df4b116';
 
@@ -31,9 +32,7 @@ function configureState(): void {
 }
 
 // Instala credenciais sintéticas com expiração configurável para identificar a geração do request.
-function startSession(
-  expiresAtUtc = new Date(Date.now() + 30 * 60 * 1000).toISOString(),
-): number {
+function startSession(expiresAtUtc = new Date(Date.now() + 30 * 60 * 1000).toISOString()): number {
   return session.startSession({
     accessToken: 'synthetic-transaction-state-token',
     tokenType: 'Bearer',
@@ -93,6 +92,16 @@ function pageResponse(
   };
 }
 
+// Representa o caso permitido de seleção vazia: BOM, cabeçalho contratual e CRLF sem linhas de dados.
+function emptyCsvResponse(): Blob {
+  return new Blob(
+    [
+      '\uFEFFdescricao;dataOriginal;dataTecnica;valor;moeda;natureza;situacao;categoria;observacao\r\n',
+    ],
+    { type: 'text/csv; charset=utf-8' },
+  );
+}
+
 // Exercita filtros combinados, página/contagem e cancelamento usando somente respostas sintéticas.
 describe('Estado da lista de movimentos', () => {
   beforeEach(() => configureState());
@@ -148,18 +157,16 @@ describe('Estado da lista de movimentos', () => {
     startSession();
     state.updateDraft({ situation: 'Pending' });
     state.applyDraftFilters();
-    backend.expectOne((candidate) => candidate.url === TRANSACTIONS_URL).flush(
-      pageResponse({ page: 1, filteredCount: 3 }),
-    );
+    backend
+      .expectOne((candidate) => candidate.url === TRANSACTIONS_URL)
+      .flush(pageResponse({ page: 1, filteredCount: 3 }));
 
     expect(state.goToPage(8)).toBe(true);
     const request = backend.expectOne((candidate) => candidate.url === TRANSACTIONS_URL);
     expect(request.request.params.get('situation')).toBe('Pending');
     expect(request.request.params.get('page')).toBe('8');
     expect(request.request.params.get('pageSize')).toBe('25');
-    request.flush(
-      pageResponse({ page: 8, filteredCount: 3, items: [], coverageState: 'Unknown' }),
-    );
+    request.flush(pageResponse({ page: 8, filteredCount: 3, items: [], coverageState: 'Unknown' }));
 
     expect(state.view().status).toBe('empty');
     expect(state.view().page).toBe(8);
@@ -168,18 +175,114 @@ describe('Estado da lista de movimentos', () => {
     expect(state.coverage()?.lastSuccessfulWindow?.coverageState).toBe('Unknown');
   });
 
+  // A exportação usa os filtros confirmados, inclusive na terceira página, e ignora rascunho/paginação.
+  it('exporta filtros aplicados e não a página atual nem o rascunho', async () => {
+    startSession();
+    state.updateDraft({ search: 'termo aplicado' });
+    state.applyDraftFilters();
+    backend
+      .expectOne((candidate) => candidate.url === TRANSACTIONS_URL)
+      .flush(pageResponse({ page: 1, filteredCount: 51 }));
+    state.goToPage(2);
+    backend
+      .expectOne((candidate) => candidate.url === TRANSACTIONS_URL)
+      .flush(pageResponse({ page: 2, filteredCount: 51 }));
+    state.goToPage(3);
+    backend
+      .expectOne((candidate) => candidate.url === TRANSACTIONS_URL)
+      .flush(pageResponse({ page: 3, filteredCount: 51 }));
+    state.updateDraft({ search: 'rascunho não aplicado' });
+
+    let resolveDownload!: (blob: Blob) => void;
+    const downloaded = new Promise<Blob>((resolve) => (resolveDownload = resolve));
+    state.exportAppliedSelection(resolveDownload);
+    const exportRequest = backend.expectOne(
+      (candidate) => candidate.url === TRANSACTION_EXPORT_URL,
+    );
+    expect(exportRequest.request.method).toBe('GET');
+    expect(exportRequest.request.params.keys()).toEqual(['search']);
+    expect(exportRequest.request.params.get('search')).toBe('termo aplicado');
+    expect(exportRequest.request.params.has('page')).toBe(false);
+    expect(exportRequest.request.params.has('pageSize')).toBe(false);
+    exportRequest.flush(emptyCsvResponse(), {
+      headers: { 'Content-Type': 'text/csv; charset=utf-8' },
+    });
+
+    await expect(downloaded).resolves.toBeInstanceOf(Blob);
+    expect(state.view().page).toBe(3);
+    expect(state.draft().search).toBe('rascunho não aplicado');
+    expect(state.exportDownload()).toEqual({
+      status: 'downloaded',
+      generation: state.view().generation,
+      failure: null,
+    });
+  });
+
+  // Encerrar sessão cancela o Blob pendente e impede que uma resposta antiga chegue ao navegador.
+  it('cancela exportação pendente e limpa estado ao terminar a sessão', () => {
+    const generation = startSession();
+    state.load();
+    backend.expectOne((candidate) => candidate.url === TRANSACTIONS_URL).flush(pageResponse());
+    let downloadCalled = false;
+    state.exportAppliedSelection(() => (downloadCalled = true));
+    const pendingExport = backend.expectOne(
+      (candidate) => candidate.url === TRANSACTION_EXPORT_URL,
+    );
+
+    session.endSessionForGeneration(generation);
+    TestBed.tick();
+
+    expect(pendingExport.cancelled).toBe(true);
+    expect(downloadCalled).toBe(false);
+    expect(state.exportDownload().status).toBe('idle');
+  });
+
+  // Uma resposta já recebida mas ainda validando bytes não pode iniciar download após novo login.
+  it('descarta CSV tardio quando a sessão é substituída durante a validação do cabeçalho', async () => {
+    startSession();
+    let downloadCalled = false;
+    state.exportAppliedSelection(() => (downloadCalled = true));
+    const pendingExport = backend.expectOne(
+      (candidate) => candidate.url === TRANSACTION_EXPORT_URL,
+    );
+    const csv = emptyCsvResponse();
+    let resolvePrefix!: (buffer: ArrayBuffer) => void;
+    const pendingPrefix = new Promise<ArrayBuffer>((resolve) => (resolvePrefix = resolve));
+    Object.defineProperty(csv, 'slice', {
+      configurable: true,
+      value: () => ({ arrayBuffer: () => pendingPrefix }),
+    });
+    pendingExport.flush(csv, { headers: { 'Content-Type': 'text/csv; charset=utf-8' } });
+
+    const nextGeneration = startSession();
+    TestBed.tick();
+    resolvePrefix(
+      new TextEncoder().encode(
+        '\uFEFFdescricao;dataOriginal;dataTecnica;valor;moeda;natureza;situacao;categoria;observacao\r\n',
+      ).buffer,
+    );
+    await Promise.resolve();
+
+    expect(downloadCalled).toBe(false);
+    expect(state.exportDownload()).toEqual({
+      status: 'idle',
+      generation: nextGeneration,
+      failure: null,
+    });
+  });
+
   // A mudança de filtro sempre recomeça na página 1 e não envia uma faixa temporal impossível.
   it('reinicia em página 1 após alterar filtros e recusa intervalo inválido', () => {
     startSession();
     state.updateDraft({ search: 'primeira busca' });
     state.applyDraftFilters();
-    backend.expectOne((candidate) => candidate.url === TRANSACTIONS_URL).flush(
-      pageResponse({ page: 1, filteredCount: 31 }),
-    );
+    backend
+      .expectOne((candidate) => candidate.url === TRANSACTIONS_URL)
+      .flush(pageResponse({ page: 1, filteredCount: 31 }));
     state.goToPage(3);
-    backend.expectOne((candidate) => candidate.url === TRANSACTIONS_URL).flush(
-      pageResponse({ page: 3, filteredCount: 31 }),
-    );
+    backend
+      .expectOne((candidate) => candidate.url === TRANSACTIONS_URL)
+      .flush(pageResponse({ page: 3, filteredCount: 31 }));
 
     state.updateDraft({ search: 'segunda busca' });
     state.applyDraftFilters();
@@ -229,9 +332,9 @@ describe('Estado da lista de movimentos', () => {
     startSession();
     state.updateDraft({ search: 'busca válida' });
     state.applyDraftFilters();
-    backend.expectOne((candidate) => candidate.url === TRANSACTIONS_URL).flush(
-      pageResponse({ filteredCount: 5 }),
-    );
+    backend
+      .expectOne((candidate) => candidate.url === TRANSACTIONS_URL)
+      .flush(pageResponse({ filteredCount: 5 }));
 
     state.updateDraft({ search: 'x'.repeat(201) });
     expect(state.applyDraftFilters()).toBe(false);
@@ -299,10 +402,9 @@ describe('Estado da lista de movimentos', () => {
     state.load();
     backend.expectOne((candidate) => candidate.url === TRANSACTIONS_URL).flush(pageResponse());
     state.retry();
-    backend.expectOne((candidate) => candidate.url === TRANSACTIONS_URL).flush(
-      { message: 'detalhe remoto sintético' },
-      { status: 401, statusText: 'Unauthorized' },
-    );
+    backend
+      .expectOne((candidate) => candidate.url === TRANSACTIONS_URL)
+      .flush({ message: 'detalhe remoto sintético' }, { status: 401, statusText: 'Unauthorized' });
 
     expect(session.currentSession()).toBeNull();
     expect(session.notice()).toBe('unauthorized');
@@ -318,10 +420,9 @@ describe('Estado da lista de movimentos', () => {
     state.load();
     backend.expectOne((candidate) => candidate.url === TRANSACTIONS_URL).flush(pageResponse());
     state.retry();
-    backend.expectOne((candidate) => candidate.url === TRANSACTIONS_URL).flush(
-      { message: 'detalhe remoto sintético' },
-      { status: 403, statusText: 'Forbidden' },
-    );
+    backend
+      .expectOne((candidate) => candidate.url === TRANSACTIONS_URL)
+      .flush({ message: 'detalhe remoto sintético' }, { status: 403, statusText: 'Forbidden' });
 
     expect(session.currentSession()?.generation).toBe(generation);
     expect(session.notice()).toBe('forbidden');
@@ -335,9 +436,9 @@ describe('Estado da lista de movimentos', () => {
     startSession();
     state.updateDraft({ search: 'termo confirmado' });
     state.applyDraftFilters();
-    backend.expectOne((candidate) => candidate.url === TRANSACTIONS_URL).flush(
-      pageResponse({ filteredCount: 6 }),
-    );
+    backend
+      .expectOne((candidate) => candidate.url === TRANSACTIONS_URL)
+      .flush(pageResponse({ filteredCount: 6 }));
     const confirmedSnapshot = state.view().snapshot;
 
     state.retry();

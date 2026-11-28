@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Text.Json;
 using Finora.Api.Authentication;
 using Finora.Api.Errors;
+using Finora.Api.Exports;
 using Finora.Application.FinancialData;
 using Finora.Domain.FinancialData;
 using Finora.Domain.Transactions;
@@ -17,6 +18,74 @@ namespace Finora.Api.Controllers;
 [Route("api/transactions")]
 public sealed class TransactionsController(ISender sender, TimeProvider clock) : ControllerBase
 {
+    // A seleção exportada ignora a página visual, exige sessão e só responde após materializar o arquivo completo.
+    [HttpGet("export")]
+    [EndpointSummary("Baixa movimentos próprios filtrados em CSV")]
+    [EndpointDescription("Requer Bearer e sessão ativa. Aceita cardId, categoryId, situation, from, toExclusive e search; page/pageSize são rejeitados com 400. Exporta todos os movimentos persistidos permitidos na ordenação da lista, sem sincronizar nem consultar provedor. Responde como text/csv UTF-8, anexo movimentos.csv e Cache-Control no-store; erro de leitura/materialização não entrega arquivo parcial. Filtro inválido: 400; conexão/cartão ausente ou inacessível: 404; conexão ambígua: 409; limite vigente: 429; persistência indisponível: 503; falha inesperada: 500.")]
+    [Produces("text/csv")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status429TooManyRequests)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status500InternalServerError)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status503ServiceUnavailable)]
+    public async Task<IActionResult> Export(
+        [Description("ID interno de cartão próprio; cartão inexistente ou alheio resulta no mesmo 404.")]
+        [FromQuery(Name = "cardId")] string? cardId,
+        [Description("ID interno de categoria própria; categoria alheia não revela existência nem movimentos.")]
+        [FromQuery(Name = "categoryId")] string? categoryId,
+        [Description("Situação interna: Effective, Pending, FutureInstallment ou Unknown.")]
+        [FromQuery(Name = "situation")] string? situation,
+        [Description("Data yyyy-MM-dd inclusiva aplicada somente à data técnica do movimento.")]
+        [FromQuery(Name = "from")] string? from,
+        [Description("Data yyyy-MM-dd exclusiva aplicada somente à data técnica do movimento.")]
+        [FromQuery(Name = "toExclusive")] string? toExclusive,
+        [Description("Substring literal da descrição; curingas não são interpretados e o máximo é 200 caracteres.")]
+        [FromQuery(Name = "search")] string? search,
+        CancellationToken cancellationToken)
+    {
+        // Respostas da rota financeira, inclusive falhas de validação/autenticação executadas nesta action, não são armazenáveis.
+        Response.Headers.CacheControl = "no-store";
+        var session = JwtTokenValidation.ReadSessionClaims(User, clock);
+        if (session is null)
+        {
+            Response.Headers.WWWAuthenticate = "Bearer";
+            return ProblemResponse(StatusCodes.Status401Unauthorized);
+        }
+
+        // Presença, inclusive valor vazio, é suficiente para rejeitar parâmetros que poderiam sugerir exportação paginada.
+        var result = await sender.Send(
+            new GetTransactionExportQuery(
+                session.UserId,
+                cardId,
+                categoryId,
+                situation,
+                from,
+                toExclusive,
+                search,
+                Request.Query.ContainsKey("page"),
+                Request.Query.ContainsKey("pageSize")),
+            cancellationToken);
+        if (result.Status != TransactionsQueryStatus.Ready || result.Movements is null)
+        {
+            return result.Status switch
+            {
+                TransactionsQueryStatus.InvalidRequest => ProblemResponse(StatusCodes.Status400BadRequest),
+                TransactionsQueryStatus.ConnectionNotFound or TransactionsQueryStatus.CardNotFound =>
+                    ProblemResponse(StatusCodes.Status404NotFound),
+                TransactionsQueryStatus.ConnectionAmbiguous => ProblemResponse(StatusCodes.Status409Conflict),
+                _ => ProblemResponse(StatusCodes.Status500InternalServerError)
+            };
+        }
+
+        // O anexo só é construído depois do EOF; o IActionResult transmite e remove o temporário em um único ciclo.
+        var file = await new TransactionExportFileMaterializer(new TransactionExportCsvWriter())
+            .MaterializeAsync(result.Movements, cancellationToken);
+        return new TransactionExportFileResult(file);
+    }
+
     // Todos os parâmetros permanecem textuais para que o caso de uso aplique validação uniforme e sanitizada.
     [HttpGet]
     [EndpointSummary("Consulta movimentos persistidos do titular autenticado")]

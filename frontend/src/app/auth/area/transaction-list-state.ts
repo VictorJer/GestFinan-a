@@ -8,6 +8,7 @@ import {
   TransactionListApiConfigurationError,
   TransactionListFilters,
   TransactionListPayloadError,
+  TransactionExportPayloadError,
   TransactionPage,
 } from './transaction-list-api';
 
@@ -57,6 +58,25 @@ export interface TransactionListReadState {
   readonly validationMessage: string | null;
 }
 
+export type TransactionExportStatus = 'idle' | 'loading' | 'downloaded' | 'error';
+
+export type TransactionExportFailure =
+  | 'forbidden'
+  | 'unauthorized'
+  | 'network'
+  | 'unavailable'
+  | 'request-failed'
+  | 'invalid-response'
+  | 'configuration'
+  | 'stale'
+  | 'download-failed';
+
+export interface TransactionExportState {
+  readonly status: TransactionExportStatus;
+  readonly generation: number | null;
+  readonly failure: TransactionExportFailure | null;
+}
+
 // Mantém filtros independentes do texto digitado e não reutiliza estado privado entre sessões.
 function emptyDraft(): TransactionListFilterDraft {
   return {
@@ -84,6 +104,11 @@ function idleState(generation: number | null): TransactionListReadState {
   };
 }
 
+// O estado do anexo não retém Blob; ele mantém somente progresso e uma falha allowlisted da geração.
+function idleExportState(generation: number | null): TransactionExportState {
+  return { status: 'idle', generation, failure: null };
+}
+
 // Coordena filtros, páginas e snapshots confirmados vinculados a uma única geração de sessão.
 @Injectable({ providedIn: 'root' })
 export class TransactionListStateService {
@@ -92,15 +117,19 @@ export class TransactionListStateService {
   private readonly destroyRef = inject(DestroyRef);
   private readonly draftState = signal(emptyDraft());
   private readonly listState = signal(idleState(null));
+  private readonly exportStateSignal = signal(idleExportState(null));
   private activeGeneration: number | null = null;
   private pendingRequest: Subscription | null = null;
+  private pendingExport: Subscription | null = null;
   private requestSequence = 0;
+  private exportRequestSequence = 0;
 
   // A view redige snapshots antigos assim que a sessão muda, antes de a limpeza do effect ser executada.
   readonly view = computed(() => this.forCurrentSession(this.listState()));
   readonly draft = computed(() => this.draftState());
   readonly filteredCount = computed(() => this.view().snapshot?.response.filteredCount ?? null);
   readonly coverage = computed(() => this.view().snapshot?.response.coverage ?? null);
+  readonly exportDownload = computed(() => this.forCurrentExportSession(this.exportStateSignal()));
 
   constructor() {
     // Logout, expiração ou novo login cancelam a leitura e apagam filtros/snapshots da geração anterior.
@@ -108,7 +137,10 @@ export class TransactionListStateService {
       const generation = this.session.currentSession()?.generation ?? null;
       this.activateGeneration(generation);
     });
-    this.destroyRef.onDestroy(() => this.cancelPendingRead());
+    this.destroyRef.onDestroy(() => {
+      this.cancelPendingRead();
+      this.cancelPendingExport();
+    });
   }
 
   // Atualiza somente o rascunho; nenhuma chamada HTTP ocorre antes da aplicação explícita dos filtros.
@@ -186,6 +218,89 @@ export class TransactionListStateService {
     this.listState.set(idleState(this.activeGeneration));
   }
 
+  // Exporta somente os filtros aplicados, sem herdar página, rascunho ou estado da consulta visual.
+  exportAppliedSelection(downloadFile: (blob: Blob) => void): void {
+    const activeSession = this.session.currentSession();
+    if (activeSession === null) {
+      this.activateGeneration(null);
+      return;
+    }
+
+    this.activateGeneration(activeSession.generation);
+    this.cancelExportRequest();
+    const requestId = ++this.exportRequestSequence;
+    const filters = { ...this.view().filters };
+    this.exportStateSignal.set({
+      status: 'loading',
+      generation: activeSession.generation,
+      failure: null,
+    });
+
+    const request = this.api.exportTransactions(filters).subscribe({
+      next: (response) => {
+        if (
+          requestId !== this.exportRequestSequence ||
+          !this.isCurrentGeneration(activeSession.generation)
+        ) {
+          return;
+        }
+
+        this.pendingExport = null;
+        if (response.generation !== activeSession.generation) {
+          this.exportStateSignal.set({
+            status: 'error',
+            generation: activeSession.generation,
+            failure: 'stale',
+          });
+          return;
+        }
+
+        // O callback só recebe um Blob validado e atual; falha do navegador vira estado fixo.
+        try {
+          downloadFile(response.value);
+        } catch {
+          this.exportStateSignal.set({
+            status: 'error',
+            generation: activeSession.generation,
+            failure: 'download-failed',
+          });
+          return;
+        }
+
+        this.exportStateSignal.set({
+          status: 'downloaded',
+          generation: activeSession.generation,
+          failure: null,
+        });
+      },
+      error: (error: unknown) => {
+        if (
+          requestId !== this.exportRequestSequence ||
+          !this.isCurrentGeneration(activeSession.generation)
+        ) {
+          return;
+        }
+
+        this.pendingExport = null;
+        this.exportStateSignal.set({
+          status: 'error',
+          generation: activeSession.generation,
+          failure: classifyExportFailure(error),
+        });
+      },
+    });
+
+    if (!request.closed && requestId === this.exportRequestSequence) {
+      this.pendingExport = request;
+    }
+  }
+
+  // Saída da rota invalida a sequência e cancela o GET sem conservar estado ou conteúdo privado.
+  cancelPendingExport(): void {
+    this.cancelExportRequest();
+    this.exportStateSignal.set(idleExportState(this.activeGeneration));
+  }
+
   // Inicia a consulta e aceita a resposta somente se request, sessão e geração ainda forem atuais.
   private startRead(filters: TransactionListFilters, page: number): void {
     const activeSession = this.session.currentSession();
@@ -198,8 +313,7 @@ export class TransactionListStateService {
     this.cancelRequest();
     const requestId = ++this.requestSequence;
     const previous = this.listState();
-    const snapshot =
-      previous.generation === activeSession.generation ? previous.snapshot : null;
+    const snapshot = previous.generation === activeSession.generation ? previous.snapshot : null;
     const query = { ...filters, page, pageSize: DEFAULT_PAGE_SIZE };
 
     this.listState.set({
@@ -216,7 +330,10 @@ export class TransactionListStateService {
 
     const request = this.api.getTransactions(query).subscribe({
       next: (response) => {
-        if (requestId !== this.requestSequence || !this.isCurrentGeneration(activeSession.generation)) {
+        if (
+          requestId !== this.requestSequence ||
+          !this.isCurrentGeneration(activeSession.generation)
+        ) {
           return;
         }
 
@@ -252,7 +369,10 @@ export class TransactionListStateService {
         });
       },
       error: (error: unknown) => {
-        if (requestId !== this.requestSequence || !this.isCurrentGeneration(activeSession.generation)) {
+        if (
+          requestId !== this.requestSequence ||
+          !this.isCurrentGeneration(activeSession.generation)
+        ) {
           return;
         }
 
@@ -285,9 +405,11 @@ export class TransactionListStateService {
     }
 
     this.cancelRequest();
+    this.cancelExportRequest();
     this.activeGeneration = generation;
     this.draftState.set(emptyDraft());
     this.listState.set(idleState(generation));
+    this.exportStateSignal.set(idleExportState(generation));
   }
 
   // Incrementa a sequência mesmo se o transporte não puder interromper fisicamente o request antigo.
@@ -295,6 +417,13 @@ export class TransactionListStateService {
     this.requestSequence += 1;
     this.pendingRequest?.unsubscribe();
     this.pendingRequest = null;
+  }
+
+  // Uma nova exportação, sessão ou rota invalida a assinatura anterior antes de aceitar outra resposta.
+  private cancelExportRequest(): void {
+    this.exportRequestSequence += 1;
+    this.pendingExport?.unsubscribe();
+    this.pendingExport = null;
   }
 
   // Confirma a geração atual em cada callback, inclusive quando a resposta chega após logout/expiração.
@@ -310,6 +439,12 @@ export class TransactionListStateService {
     }
 
     return state;
+  }
+
+  // Oculta progresso de outra geração mesmo antes da execução do efeito de troca de sessão.
+  private forCurrentExportSession(state: TransactionExportState): TransactionExportState {
+    const generation = this.session.currentSession()?.generation ?? null;
+    return state.generation === generation ? state : idleExportState(generation);
   }
 }
 
@@ -413,6 +548,41 @@ function classifyReadFailure(error: unknown): TransactionListReadFailure {
   }
 
   if (error instanceof TransactionListPayloadError) {
+    return 'invalid-response';
+  }
+  if (error instanceof TransactionListApiConfigurationError) {
+    return 'configuration';
+  }
+  if (error instanceof LocalSessionRequiredError) {
+    return 'stale';
+  }
+
+  return 'request-failed';
+}
+
+// Traduz exportação em estados fechados; mensagens e respostas remotas nunca entram no estado visual.
+function classifyExportFailure(error: unknown): TransactionExportFailure {
+  if (error instanceof ProtectedApiRequestError) {
+    switch (error.kind) {
+      case 'unauthorized':
+        return 'unauthorized';
+      case 'forbidden':
+        return 'forbidden';
+      case 'network':
+        return 'network';
+      case 'unavailable':
+        return 'unavailable';
+      case 'stale':
+        return 'stale';
+      default:
+        return 'request-failed';
+    }
+  }
+
+  if (
+    error instanceof TransactionExportPayloadError ||
+    error instanceof TransactionListPayloadError
+  ) {
     return 'invalid-response';
   }
   if (error instanceof TransactionListApiConfigurationError) {
