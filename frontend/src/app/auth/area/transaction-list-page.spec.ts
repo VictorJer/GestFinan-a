@@ -5,11 +5,13 @@ import { API_BASE_URL } from '../../api-base-url.token';
 import { apiAuthInterceptor } from '../api-auth.interceptor';
 import { SessionService } from '../session';
 import { TransactionListPage } from './transaction-list-page';
+import { vi } from 'vitest';
 
 const API_BASE = 'https://api.example.test/proxy/';
 const CARDS_URL = `${API_BASE}api/cards`;
 const CATEGORIES_URL = `${API_BASE}api/categories`;
 const TRANSACTIONS_URL = `${API_BASE}api/transactions`;
+const TRANSACTION_EXPORT_URL = `${TRANSACTIONS_URL}/export`;
 const RECURRENCE_CANDIDATES_URL = `${TRANSACTIONS_URL}/recurrence-candidates`;
 const RECURRENCE_EVALUATE_URL = `${RECURRENCE_CANDIDATES_URL}/evaluate`;
 const CARD_ID = '2a990192-cb59-43eb-8520-cfef6a0e3e40';
@@ -22,6 +24,7 @@ const THIRD_MOVEMENT_ID = '9a0cc19d-c360-4a93-8ba1-6f5353c8871d';
 
 let backend: HttpTestingController;
 let fixture: ComponentFixture<TransactionListPage> | undefined;
+let restoreObjectUrlApi: (() => void) | null = null;
 
 // Compõe a página real com interceptor e transporte sintético para impedir acesso a serviços externos.
 function configurePage(): void {
@@ -114,6 +117,47 @@ function pageResponse(
   };
 }
 
+// Cria apenas a resposta vazia contratual para provar que seleção vazia continua baixável.
+function emptyCsvResponse(): Blob {
+  return new Blob(
+    [
+      '\uFEFFdescricao;dataOriginal;dataTecnica;valor;moeda;natureza;situacao;categoria;observacao\r\n',
+    ],
+    { type: 'text/csv; charset=utf-8' },
+  );
+}
+
+// Substitui a URL do navegador sem criar dados reais e restaura a implementação após cada teste.
+function stubObjectUrlApi() {
+  const urlApi = document.defaultView?.URL;
+  if (urlApi === undefined || urlApi === null) {
+    throw new Error('O teste precisa de um contexto DOM.');
+  }
+
+  const previousCreate = Object.getOwnPropertyDescriptor(urlApi, 'createObjectURL');
+  const previousRevoke = Object.getOwnPropertyDescriptor(urlApi, 'revokeObjectURL');
+  const createObjectUrl = vi.fn((_blob: Blob) => 'blob:synthetic-transaction-export');
+  const revokeObjectUrl = vi.fn((_url: string) => undefined);
+  Object.defineProperty(urlApi, 'createObjectURL', { configurable: true, value: createObjectUrl });
+  Object.defineProperty(urlApi, 'revokeObjectURL', { configurable: true, value: revokeObjectUrl });
+
+  restoreObjectUrlApi = () => {
+    if (previousCreate === undefined) {
+      Reflect.deleteProperty(urlApi, 'createObjectURL');
+    } else {
+      Object.defineProperty(urlApi, 'createObjectURL', previousCreate);
+    }
+    if (previousRevoke === undefined) {
+      Reflect.deleteProperty(urlApi, 'revokeObjectURL');
+    } else {
+      Object.defineProperty(urlApi, 'revokeObjectURL', previousRevoke);
+    }
+    restoreObjectUrlApi = null;
+  };
+
+  return { createObjectUrl, revokeObjectUrl };
+}
+
 // Cria candidato sintético com três IDs internos; campos financeiros permanecem fora do DTO.
 function recurrenceCandidate(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -150,6 +194,8 @@ describe('Página protegida de movimentos', () => {
     fixture = undefined;
     backend.expectNone((request) => request.url.toLowerCase().includes('/sync'));
     backend.verify({ ignoreCancelled: true });
+    restoreObjectUrlApi?.();
+    vi.restoreAllMocks();
   });
 
   // Natureza/situação desconhecidas, datas, parcelas e valores aparecem separados sem total ou zero inventado.
@@ -438,6 +484,123 @@ describe('Página protegida de movimentos', () => {
     expect(
       rendered.querySelector('button[aria-label="Página anterior"]')?.hasAttribute('disabled'),
     ).toBe(false);
+  });
+
+  // O botão exporta filtros aplicados da terceira página, preserva foco e descarta o rascunho atual.
+  it('baixa a seleção aplicada da página posterior sem enviar rascunho ou paginação', async () => {
+    const page = openPage();
+    flushFilterOptions();
+    expectTransactionRequest().flush(pageResponse([movement()], { filteredCount: 51 }));
+    page.detectChanges();
+
+    const rendered = page.nativeElement as HTMLElement;
+    setControlValue(rendered, '#movement-search-filter', 'termo aplicado');
+    rendered.querySelector<HTMLButtonElement>('button[type="submit"]')?.click();
+    expectTransactionRequest().flush(pageResponse([movement()], { filteredCount: 51 }));
+    page.detectChanges();
+    rendered.querySelector<HTMLButtonElement>('button[aria-label="Próxima página"]')?.click();
+    expectTransactionRequest().flush(pageResponse([movement()], { page: 2, filteredCount: 51 }));
+    page.detectChanges();
+    rendered.querySelector<HTMLButtonElement>('button[aria-label="Próxima página"]')?.click();
+    expectTransactionRequest().flush(pageResponse([movement()], { page: 3, filteredCount: 51 }));
+    page.detectChanges();
+    setControlValue(rendered, '#movement-search-filter', 'rascunho não aplicado');
+
+    const { createObjectUrl, revokeObjectUrl } = stubObjectUrlApi();
+    const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    const downloadButton = rendered.querySelector<HTMLButtonElement>('#export-transactions-csv')!;
+    downloadButton.focus();
+    downloadButton.click();
+    page.detectChanges();
+
+    expect(document.activeElement).toBe(downloadButton);
+    expect(downloadButton.getAttribute('aria-busy')).toBe('true');
+    expect(rendered.querySelector('[role="status"]')?.textContent).toContain('Preparando o CSV');
+    const exportRequest = backend.expectOne((request) => request.url === TRANSACTION_EXPORT_URL);
+    expect(exportRequest.request.method).toBe('GET');
+    expect(exportRequest.request.headers.get('Authorization')).toBe(
+      'Bearer synthetic-transaction-page-token',
+    );
+    expect(exportRequest.request.params.keys()).toEqual(['search']);
+    expect(exportRequest.request.params.get('search')).toBe('termo aplicado');
+    expect(exportRequest.request.params.has('page')).toBe(false);
+    expect(exportRequest.request.params.has('pageSize')).toBe(false);
+    const csv = emptyCsvResponse();
+    exportRequest.flush(csv, { headers: { 'Content-Type': 'text/csv; charset=utf-8' } });
+    await page.whenStable();
+    page.detectChanges();
+
+    expect(createObjectUrl).toHaveBeenCalledWith(csv);
+    expect(revokeObjectUrl).toHaveBeenCalledWith('blob:synthetic-transaction-export');
+    expect(anchorClick).toHaveBeenCalledOnce();
+    expect(rendered.querySelector('a[download="movimentos.csv"]')).toBeNull();
+    expect(document.activeElement).toBe(downloadButton);
+    expect(rendered.querySelector('[role="status"]')?.textContent).toContain(
+      'Download de movimentos.csv iniciado',
+    );
+  });
+
+  // A lista vazia ainda permite baixar o cabeçalho; erro e nova tentativa expõem somente estados fixos.
+  it('permite seleção vazia e repete apenas o GET após falha', async () => {
+    const page = openPage();
+    flushFilterOptions();
+    expectTransactionRequest().flush(pageResponse([], { filteredCount: 0 }));
+    page.detectChanges();
+    const rendered = page.nativeElement as HTMLElement;
+    const { createObjectUrl } = stubObjectUrlApi();
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+    rendered.querySelector<HTMLButtonElement>('#export-transactions-csv')?.click();
+    const failedRequest = backend.expectOne((request) => request.url === TRANSACTION_EXPORT_URL);
+    expect(failedRequest.request.params.keys()).toEqual([]);
+    failedRequest.flush(new Blob(['private-error-body']), {
+      status: 503,
+      statusText: 'Service Unavailable',
+    });
+    page.detectChanges();
+
+    expect(rendered.querySelector('[role="alert"]')?.textContent).toContain(
+      'temporariamente indisponível',
+    );
+    expect(rendered.textContent).not.toContain('private-error-body');
+    expect(createObjectUrl).not.toHaveBeenCalled();
+    expect(rendered.textContent).toContain('não confirma ausência de movimentos na origem');
+
+    rendered.querySelector<HTMLButtonElement>('#export-transactions-csv')?.click();
+    const retryRequest = backend.expectOne((request) => request.url === TRANSACTION_EXPORT_URL);
+    expect(retryRequest.request.method).toBe('GET');
+    expect(retryRequest.request.params.keys()).toEqual([]);
+    const csv = emptyCsvResponse();
+    retryRequest.flush(csv, { headers: { 'Content-Type': 'text/csv; charset=utf-8' } });
+    await page.whenStable();
+    page.detectChanges();
+
+    expect(createObjectUrl).toHaveBeenCalledOnce();
+    expect(await (createObjectUrl.mock.calls[0][0] as Blob).text()).toContain(
+      'descricao;dataOriginal;dataTecnica;valor;moeda;natureza;situacao;categoria;observacao',
+    );
+    expect(rendered.querySelector('[role="alert"]')).toBeNull();
+    expect(rendered.querySelector('[role="status"]')?.textContent).toContain(
+      'Download de movimentos.csv',
+    );
+  });
+
+  // A saída da rota cancela o transporte pendente antes de qualquer URL ou download ser criado.
+  it('cancela exportação pendente ao sair da rota', () => {
+    const page = openPage();
+    flushFilterOptions();
+    expectTransactionRequest().flush(pageResponse());
+    page.detectChanges();
+    (page.nativeElement as HTMLElement)
+      .querySelector<HTMLButtonElement>('#export-transactions-csv')
+      ?.click();
+    const pendingExport = backend.expectOne((request) => request.url === TRANSACTION_EXPORT_URL);
+
+    page.destroy();
+    fixture = undefined;
+
+    expect(pendingExport.cancelled).toBe(true);
+    backend.expectNone((request) => request.url === TRANSACTION_EXPORT_URL);
   });
 
   // Uma falha de rede identifica a resposta anterior; retry é acionado somente após ação explícita.

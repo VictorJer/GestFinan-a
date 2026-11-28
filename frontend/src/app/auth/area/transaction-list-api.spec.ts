@@ -1,6 +1,7 @@
 import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
+import { firstValueFrom } from 'rxjs';
 import { API_BASE_URL } from '../../api-base-url.token';
 import {
   apiAuthInterceptor,
@@ -14,12 +15,15 @@ import {
   TransactionListApiConfigurationError,
   TransactionListPayloadError,
   TransactionListRequestError,
+  TransactionExportFilters,
+  TransactionExportPayloadError,
   TransactionPage,
   TransactionRecurrenceCandidate,
 } from './transaction-list-api';
 
 const API_BASE = 'https://api.example.test/proxy/';
 const TRANSACTIONS_URL = `${API_BASE}api/transactions`;
+const TRANSACTION_EXPORT_URL = `${TRANSACTIONS_URL}/export`;
 const CATEGORIES_URL = `${API_BASE}api/categories`;
 const TRANSACTION_ID = '5b76333c-6d8e-4d9e-aac6-3a6096f97ab1';
 const CARD_ID = '2a990192-cb59-43eb-8520-cfef6a0e3e40';
@@ -212,6 +216,91 @@ describe('Cliente da lista de movimentos', () => {
     expect(result?.value.coverage.latestExecution?.state).toBe('Failed');
     expect(result?.value.items[0]).not.toHaveProperty('externalTransactionId');
     expect(JSON.stringify(result)).not.toContain('providerPayload');
+  });
+
+  // Exporta um Blob validado com Bearer e apenas os seis filtros, mesmo diante de extras em runtime.
+  it('solicita CSV com filtros allowlisted e sem parâmetros de paginação', async () => {
+    const generation = startSession();
+    const filters: TransactionExportFilters & { page: number; pageSize: number } = {
+      cardId: CARD_ID,
+      categoryId: CATEGORY_ID,
+      situation: 'FutureInstallment',
+      from: '2026-01-01',
+      toExclusive: '2026-02-01',
+      search: 'café 20%_literal+',
+      page: 3,
+      pageSize: 50,
+    };
+    const blob = new Blob(
+      [
+        '\uFEFFdescricao;dataOriginal;dataTecnica;valor;moeda;natureza;situacao;categoria;observacao\r\n',
+      ],
+      { type: 'text/csv; charset=utf-8' },
+    );
+    const responsePromise = firstValueFrom(api.exportTransactions(filters));
+    const request = backend.expectOne((candidate) => candidate.url === TRANSACTION_EXPORT_URL);
+
+    expect(request.request.method).toBe('GET');
+    expect(request.request.responseType).toBe('blob');
+    expect(request.request.headers.get('Authorization')).toBe(
+      'Bearer synthetic-transaction-list-token',
+    );
+    expect(request.request.params.keys().sort()).toEqual(
+      ['cardId', 'categoryId', 'situation', 'from', 'toExclusive', 'search'].sort(),
+    );
+    expect(request.request.params.get('search')).toBe('café 20%_literal+');
+    request.flush(blob, { headers: { 'Content-Type': 'text/csv; charset=utf-8' } });
+
+    await expect(responsePromise).resolves.toEqual({ generation, value: blob });
+  });
+
+  // Tipo incorreto ou cabeçalho diferente falham com erro fixo sem incluir conteúdo remoto.
+  it.each([
+    {
+      label: 'tipo de conteúdo incompatível',
+      contentType: 'text/html; charset=utf-8',
+      content: '\uFEFF<html>conteúdo privado sintético</html>',
+    },
+    {
+      label: 'cabeçalho CSV inesperado',
+      contentType: 'text/csv; charset=utf-8',
+      content: '\uFEFFsegredo-sintetico;conteúdo privado sintético\r\n',
+    },
+  ])('recusa $label sem divulgar o corpo', async ({ contentType, content }) => {
+    startSession();
+    const errorPromise = firstValueFrom(api.exportTransactions({})).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    const request = backend.expectOne((candidate) => candidate.url === TRANSACTION_EXPORT_URL);
+    request.flush(new Blob([content]), { headers: { 'Content-Type': contentType } });
+
+    const receivedError = await errorPromise;
+    expect(receivedError).toBeInstanceOf(TransactionExportPayloadError);
+    expect((receivedError as Error).message).not.toContain('conteúdo privado sintético');
+    expect((receivedError as Error).message).not.toContain('segredo-sintetico');
+  });
+
+  // A fronteira autenticada converte 401/403 em códigos fixos, sem propagar ProblemDetails.
+  it.each([
+    { status: 401, statusText: 'Unauthorized', kind: 'unauthorized' },
+    { status: 403, statusText: 'Forbidden', kind: 'forbidden' },
+  ])('sanitiza falha de exportação HTTP $status', async ({ status, statusText, kind }) => {
+    startSession();
+    const errorPromise = firstValueFrom(api.exportTransactions({})).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    const request = backend.expectOne((candidate) => candidate.url === TRANSACTION_EXPORT_URL);
+    expect(request.request.headers.get('Authorization')).toBe(
+      'Bearer synthetic-transaction-list-token',
+    );
+    request.flush(new Blob(['external-private-export-message']), { status, statusText });
+
+    const receivedError = await errorPromise;
+    expect(receivedError).toBeInstanceOf(ProtectedApiRequestError);
+    expect((receivedError as ProtectedApiRequestError).kind).toBe(kind);
+    expect((receivedError as Error).message).not.toContain('external-private-export-message');
   });
 
   // O catálogo mantém IDs internos e a opção virtual nula, descartando propriedades fora do contrato.
@@ -624,11 +713,12 @@ describe('Pré-condições do cliente da lista', () => {
       .subscribe({ error: (error: unknown) => errors.push(error) });
     api.getRecurrenceCandidates().subscribe({ error: (error: unknown) => errors.push(error) });
     api.evaluateRecurrenceCandidates().subscribe({ error: (error: unknown) => errors.push(error) });
+    api.exportTransactions({}).subscribe({ error: (error: unknown) => errors.push(error) });
     api.updateRecurrenceDecision(RECURRENCE_CANDIDATE_ID, 'Rejected').subscribe({
       error: (error: unknown) => errors.push(error),
     });
 
-    expect(errors).toHaveLength(7);
+    expect(errors).toHaveLength(8);
     expect(errors.every((error) => error instanceof LocalSessionRequiredError)).toBe(true);
     backend.expectNone(() => true);
   });
@@ -646,6 +736,7 @@ describe('Cliente da lista sem URL configurada', () => {
     let receivedError: unknown;
 
     api.getTransactions({}).subscribe({ error: (error: unknown) => (receivedError = error) });
+    api.exportTransactions({}).subscribe({ error: (error: unknown) => (receivedError = error) });
 
     expect(receivedError).toBeInstanceOf(TransactionListApiConfigurationError);
     backend.expectNone(() => true);
