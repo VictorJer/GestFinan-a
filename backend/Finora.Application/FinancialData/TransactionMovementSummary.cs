@@ -58,6 +58,26 @@ public interface ITransactionMovementReader
         CancellationToken cancellationToken);
 }
 
+// O CSV projeta apenas as nove colunas contratuais, sem IDs internos/externos ou fatos operacionais auxiliares.
+public sealed record TransactionExportMovement(
+    string Description,
+    string OriginalDate,
+    DateOnly? TransactionDate,
+    decimal Amount,
+    string CurrencyCode,
+    TransactionNature Nature,
+    TransactionSituation Situation,
+    string? CategoryName,
+    string? Note);
+
+// O reader exporta o conjunto integral de uma seleção autorizada em enumeração cancelável e sem paginação.
+public interface ITransactionExportReader
+{
+    IAsyncEnumerable<TransactionExportMovement> ReadAsync(
+        ValidatedTransactionExportQuery query,
+        CancellationToken cancellationToken);
+}
+
 // Cada eixo descreve somente quantos movimentos persistidos ocupam um código allowlisted.
 public sealed record TransactionNatureCountSummary(TransactionNature Nature, int Count);
 

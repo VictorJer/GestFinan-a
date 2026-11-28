@@ -33,6 +33,7 @@ public sealed class AuthenticationAvailabilityTests
                 "/api/auth/logout",
                 "/api/cards",
                 "/api/transactions",
+                "/api/transactions/export",
                 "/api/dashboard",
                 "/api/transactions/{id}/annotation",
                 "/api/transactions/recurrence-candidates",
@@ -48,6 +49,22 @@ public sealed class AuthenticationAvailabilityTests
                 "/api/sync-runs/{syncRunId}"
             },
             document.RootElement.GetProperty("paths").EnumerateObject().Select(property => property.Name).ToArray());
+        var transactionExport = document.RootElement.GetProperty("paths")
+            .GetProperty("/api/transactions/export").GetProperty("get");
+        CollectionAssert.AreEquivalent(new[] { "200", "400", "401", "404", "409", "429", "500", "503" },
+            transactionExport.GetProperty("responses").EnumerateObject().Select(property => property.Name).ToArray());
+        var exportSecurity = transactionExport.GetProperty("security").EnumerateArray().Single()
+            .EnumerateObject().Single();
+        Assert.AreEqual("Bearer", exportSecurity.Name);
+        Assert.IsTrue(transactionExport.GetProperty("responses").GetProperty("200")
+            .GetProperty("content").TryGetProperty("text/csv", out _));
+        CollectionAssert.AreEquivalent(
+            new[] { "cardId", "categoryId", "situation", "from", "toExclusive", "search" },
+            transactionExport.GetProperty("parameters").EnumerateArray()
+                .Select(parameter => parameter.GetProperty("name").GetString()!).ToArray());
+        var exportDescription = transactionExport.GetProperty("description").GetString()!;
+        StringAssert.Contains(exportDescription, "movimentos.csv");
+        StringAssert.Contains(exportDescription, "no-store");
         var simulation = document.RootElement.GetProperty("paths").GetProperty("/api/simulations/calculate")
             .GetProperty("post");
         CollectionAssert.AreEquivalent(new[] { "200", "400", "401", "429", "500", "503" },
@@ -425,7 +442,7 @@ public sealed class AuthenticationAvailabilityTests
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "invalid-token-sentinel");
         using var health = await client.GetAsync("/health");
         Assert.AreEqual(HttpStatusCode.OK, health.StatusCode);
-        // A composição válida registra handlers de leitura e aceitação; resolvê-los não abre o banco.
+        // A composição válida registra leitura, exportação e aceitação; resolvê-las não abre o banco.
         using var scope = factory.Services.CreateScope();
         var services = scope.ServiceProvider;
         Assert.IsNotNull(services.GetRequiredService<IRequestHandler<AcceptSyncRunCommand, SyncRunAcceptanceResult>>());
@@ -433,9 +450,11 @@ public sealed class AuthenticationAvailabilityTests
         Assert.IsNotNull(services.GetRequiredService<IRequestHandler<GetCurrentCardsQuery, CurrentCardsQueryResult>>());
         Assert.IsNotNull(services.GetRequiredService<ICurrentCardsReader>());
         Assert.IsNotNull(services.GetRequiredService<IRequestHandler<GetTransactionsQuery, GetTransactionsQueryResult>>());
+        Assert.IsNotNull(services.GetRequiredService<IRequestHandler<GetTransactionExportQuery, GetTransactionExportQueryResult>>());
         Assert.IsNotNull(services.GetRequiredService<IRequestHandler<UpdateTransactionAnnotationCommand, UpdateTransactionAnnotationResult>>());
         Assert.IsNotNull(services.GetRequiredService<ITransactionCardOwnershipReader>());
         Assert.IsNotNull(services.GetRequiredService<ITransactionMovementReader>());
+        Assert.IsNotNull(services.GetRequiredService<ITransactionExportReader>());
         Assert.AreEqual(System.Data.ConnectionState.Closed, services.GetRequiredService<FinoraDbContext>().Database.GetDbConnection().State);
         using var login = await client.PostAsJsonAsync("/api/auth/login", new { email = "email-sentinel@example.invalid", password = "password-sentinel" });
         await AssertProblemAsync(login, HttpStatusCode.ServiceUnavailable);

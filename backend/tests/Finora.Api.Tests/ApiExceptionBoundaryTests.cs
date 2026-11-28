@@ -20,9 +20,12 @@ public sealed class ApiExceptionBoundaryTests
         await AssertProblemAsync(unexpected, HttpStatusCode.InternalServerError, "INTERNAL_ERROR");
         using var unavailable = await client.GetAsync("/_tests/exception-probe/unavailable");
         await AssertProblemAsync(unavailable, HttpStatusCode.ServiceUnavailable, "DEPENDENCY_UNAVAILABLE");
+        using var wrappedUnavailable = await client.GetAsync("/_tests/exception-probe/wrapped-unavailable");
+        await AssertProblemAsync(wrappedUnavailable, HttpStatusCode.ServiceUnavailable, "DEPENDENCY_UNAVAILABLE");
 
         AssertNoSentinels(await unexpected.Content.ReadAsStringAsync());
         AssertNoSentinels(await unavailable.Content.ReadAsStringAsync());
+        AssertNoSentinels(await wrappedUnavailable.Content.ReadAsStringAsync());
         AssertNoSentinels(factory.Logs.Text);
     }
 
@@ -64,7 +67,11 @@ public sealed class ApiExceptionBoundaryTests
     // Os valores de teste não podem aparecer nem na resposta nem nos logs capturados pelo host real.
     private static void AssertNoSentinels(string text)
     {
-        foreach (var sentinel in new[] { "password-sentinel", "token-sentinel", "SQL-sentinel", "provider-sentinel" })
+        foreach (var sentinel in new[]
+                 {
+                     "password-sentinel", "token-sentinel", "SQL-sentinel", "provider-sentinel",
+                     "wrapper-sentinel", "database-provider-sentinel"
+                 })
         {
             Assert.IsFalse(text.Contains(sentinel, StringComparison.OrdinalIgnoreCase));
         }

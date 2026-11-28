@@ -10,26 +10,20 @@ public sealed class TransactionQueryFilterValidatorTests
 {
     private static readonly Guid UserId = Guid.Parse("d082609b-d6bd-41c5-9088-2252950fae21");
 
-    // Valores ausentes usam defaults aprovados; limites unilaterais e busca literal permanecem válidos.
+    // Filtros comuns preservam busca literal e datas unilaterais sem incorporar estado de paginação.
     [TestMethod]
-    public void AcceptsDefaultsUnilateralDatesAndLiteralSearch()
+    public void AcceptsCommonFiltersAndLiteralSearch()
     {
-        Assert.IsTrue(TransactionQueryFilterValidator.TryValidate(new GetTransactionsQuery(UserId), out var defaults));
-        Assert.IsNotNull(defaults);
-        Assert.AreEqual(1, defaults.Page);
-        Assert.AreEqual(25, defaults.PageSize);
-
         Assert.IsTrue(TransactionQueryFilterValidator.TryValidate(
-            new GetTransactionsQuery(UserId, From: "2026-01-15", Search: "%_ literal", PageSize: "100"),
+            new TransactionQueryFilterInput(UserId, From: "2026-01-15", Search: "%_ literal"),
             out var lowerBound));
         Assert.IsNotNull(lowerBound);
         Assert.AreEqual(new DateOnly(2026, 1, 15), lowerBound.From);
         Assert.IsNull(lowerBound.ToExclusive);
         Assert.AreEqual("%_ literal", lowerBound.Search);
-        Assert.AreEqual(100, lowerBound.PageSize);
 
         Assert.IsTrue(TransactionQueryFilterValidator.TryValidate(
-            new GetTransactionsQuery(UserId, ToExclusive: "2026-02-01", Situation: "Pending"),
+            new TransactionQueryFilterInput(UserId, ToExclusive: "2026-02-01", Situation: "Pending"),
             out var upperBound));
         Assert.IsNotNull(upperBound);
         Assert.IsNull(upperBound.From);
@@ -37,27 +31,47 @@ public sealed class TransactionQueryFilterValidatorTests
         Assert.AreEqual(TransactionSituation.Pending, upperBound.Situation);
     }
 
-    // Entrada inválida é recusada inteira, evitando corrigir silenciosamente datas, IDs ou limites numéricos.
+    // A paginação permanece validada apenas pela lista e conserva os defaults e o limite anteriormente publicado.
     [TestMethod]
-    public void RejectsMalformedIdsDatesSituationsRangesPagesAndLongSearch()
+    public void ValidatesListPaginationSeparatelyFromCommonFilters()
+    {
+        Assert.IsTrue(TransactionQueryFilterValidator.TryValidatePagination(null, null, out var defaultPage, out var defaultSize));
+        Assert.AreEqual(1, defaultPage);
+        Assert.AreEqual(25, defaultSize);
+        Assert.IsTrue(TransactionQueryFilterValidator.TryValidatePagination("3", "100", out var page, out var size));
+        Assert.AreEqual(3, page);
+        Assert.AreEqual(100, size);
+
+        foreach (var (pageInput, pageSizeInput) in new (string?, string?)[]
+        {
+            ("invalid", null),
+            ("0", null),
+            (null, "invalid"),
+            (null, "0"),
+            (null, "101")
+        })
+        {
+            Assert.IsFalse(TransactionQueryFilterValidator.TryValidatePagination(
+                pageInput, pageSizeInput, out _, out _));
+        }
+    }
+
+    // Entrada inválida é recusada inteira, evitando corrigir silenciosamente datas, IDs ou situação.
+    [TestMethod]
+    public void RejectsMalformedIdsDatesSituationsRangesAndLongSearch()
     {
         var invalidRequests = new[]
         {
-            new GetTransactionsQuery(Guid.Empty),
-            new GetTransactionsQuery(UserId, CardId: "not-a-guid"),
-            new GetTransactionsQuery(UserId, CategoryId: "not-a-guid"),
-            new GetTransactionsQuery(UserId, Situation: "99"),
-            new GetTransactionsQuery(UserId, Situation: "not-a-situation"),
-            new GetTransactionsQuery(UserId, From: "2026-02-30"),
-            new GetTransactionsQuery(UserId, ToExclusive: "01/02/2026"),
-            new GetTransactionsQuery(UserId, From: "2026-02-01", ToExclusive: "2026-02-01"),
-            new GetTransactionsQuery(UserId, From: "2026-02-02", ToExclusive: "2026-02-01"),
-            new GetTransactionsQuery(UserId, Page: "invalid"),
-            new GetTransactionsQuery(UserId, Page: "0"),
-            new GetTransactionsQuery(UserId, PageSize: "invalid"),
-            new GetTransactionsQuery(UserId, PageSize: "0"),
-            new GetTransactionsQuery(UserId, PageSize: "101"),
-            new GetTransactionsQuery(UserId, Search: new string('x', 201))
+            new TransactionQueryFilterInput(Guid.Empty),
+            new TransactionQueryFilterInput(UserId, CardId: "not-a-guid"),
+            new TransactionQueryFilterInput(UserId, CategoryId: "not-a-guid"),
+            new TransactionQueryFilterInput(UserId, Situation: "99"),
+            new TransactionQueryFilterInput(UserId, Situation: "not-a-situation"),
+            new TransactionQueryFilterInput(UserId, From: "2026-02-30"),
+            new TransactionQueryFilterInput(UserId, ToExclusive: "01/02/2026"),
+            new TransactionQueryFilterInput(UserId, From: "2026-02-01", ToExclusive: "2026-02-01"),
+            new TransactionQueryFilterInput(UserId, From: "2026-02-02", ToExclusive: "2026-02-01"),
+            new TransactionQueryFilterInput(UserId, Search: new string('x', 201))
         };
 
         foreach (var request in invalidRequests)

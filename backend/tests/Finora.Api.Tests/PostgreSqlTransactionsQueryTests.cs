@@ -1,4 +1,5 @@
 using System.Globalization;
+using Npgsql;
 using Finora.Application.FinancialData;
 using Finora.Application.Pluggy;
 using Finora.Domain.FinancialData;
@@ -42,6 +43,9 @@ public sealed class PostgreSqlTransactionsQueryTests
     private static readonly Guid LiteralSearchDecoyTransactionId = Guid.Parse("00000000-0000-0000-0000-000000000108");
     private static readonly Guid NullDateLowTransactionId = Guid.Parse("00000000-0000-0000-0000-000000000109");
     private static readonly Guid NullDateHighTransactionId = Guid.Parse("00000000-0000-0000-0000-000000000110");
+    private static readonly Guid ExportSystemCategoryId = Guid.Parse("00000000-0000-0000-0000-000000000301");
+    private static readonly Guid ExportSystemCategoryTransactionId = Guid.Parse("00000000-0000-0000-0000-000000000302");
+    private static readonly Guid ExportConcurrentTransactionId = Guid.Parse("00000000-0000-0000-0000-000000000999");
     private static readonly Guid DashboardUnknownNatureId = Guid.Parse("00000000-0000-0000-0000-000000000201");
     private static readonly Guid DashboardBillPaymentId = Guid.Parse("00000000-0000-0000-0000-000000000202");
     private static readonly Guid DashboardRefundId = Guid.Parse("00000000-0000-0000-0000-000000000203");
@@ -175,6 +179,284 @@ public sealed class PostgreSqlTransactionsQueryTests
                 NullDateLowTransactionId
             },
             ordered.Items.Select(movement => movement.Id).ToArray());
+    }
+
+    // A exportação enumera mais de uma página sem repetição, com desempate por ID e datas nulas ao final.
+    [TestMethod]
+    public async Task ExportReaderStreamsFullOwnedSetInStableOrderWithoutLeakingOtherOwners()
+    {
+        await using var fixture = DisposablePostgresMigrationFixture.CreateValidated();
+        await fixture.ResetToEmptySchemaAsync();
+        await fixture.Context.Database.MigrateAsync(PostgreSqlPersistenceTests.CoreMigrationId);
+        await SeedMovementGraphAsync(fixture.Context);
+
+        // IDs crescentes compartilham a mesma data para provar ordenação determinística e leitura acima de 100 linhas.
+        var additionalMovements = Enumerable.Range(1, 105).Select(index => CreateMovement(
+            Guid.Parse($"00000000-0000-0000-0000-{index:D12}"),
+            OwnerId,
+            OwnerCardId,
+            "owner-movement-card",
+            $"export-incremental-{index:D3}",
+            $"movimento incremental {index:D3}",
+            "2026-11-20",
+            "POSTED",
+            "TARIFA"));
+        fixture.Context.Set<FinancialTransaction>().AddRange(additionalMovements);
+        await fixture.Context.SaveChangesAsync();
+
+        var rows = await ReadExportRowsAsync(
+            new TransactionExportReader(fixture.Context).ReadAsync(
+                new ValidatedTransactionExportQuery(
+                    OwnerId, OwnerConnectionId, null, null, null, null, null, null),
+                CancellationToken.None),
+            CancellationToken.None);
+
+        Assert.AreEqual(107, rows.Count);
+        Assert.AreEqual(rows.Count, rows.Select(row => row.Description).Distinct(StringComparer.Ordinal).Count());
+        Assert.AreEqual("tarifa pendente sintética", rows[0].Description);
+        CollectionAssert.AreEqual(
+            Enumerable.Range(1, 105).Reverse()
+                .Select(index => $"movimento incremental {index:D3}").ToArray(),
+            rows.Skip(1).Take(105).Select(row => row.Description).ToArray());
+        Assert.AreEqual("movimento ambíguo sintético", rows[rows.Count - 1].Description);
+
+        // A categoria própria e a observação são mantidas; movimento de outro titular/conexão não entra na projeção.
+        var annotated = rows.Single(row => row.Description == "movimento ambíguo sintético");
+        Assert.AreEqual("Categoria própria", annotated.CategoryName);
+        Assert.AreEqual("nota pessoal do titular", annotated.Note);
+        Assert.IsFalse(rows.Any(row => row.Description is "movimento de outro titular" or "movimento de outra conexão"));
+    }
+
+    // O leitor combina filtros do contrato, resolve nomes próprios/de sistema e mantém categoria alheia indistinguível.
+    [TestMethod]
+    public async Task ExportReaderAppliesCombinedFiltersAndOnlyProjectsPermittedCategoryNames()
+    {
+        await using var fixture = DisposablePostgresMigrationFixture.CreateValidated();
+        await fixture.ResetToEmptySchemaAsync();
+        await fixture.Context.Database.MigrateAsync(PostgreSqlPersistenceTests.CoreMigrationId);
+        await SeedFilterGraphAsync(fixture.Context);
+
+        var reader = new TransactionExportReader(fixture.Context);
+        var combined = new ValidatedTransactionExportQuery(
+            OwnerId,
+            OwnerConnectionId,
+            OwnerCardId,
+            OwnerCategoryId,
+            TransactionSituation.Pending,
+            new DateOnly(2026, 11, 19),
+            new DateOnly(2026, 11, 21),
+            "compra 50%_ \\abc");
+        var filteredRows = await ReadExportRowsAsync(
+            reader.ReadAsync(combined, CancellationToken.None),
+            CancellationToken.None);
+
+        Assert.AreEqual(3, filteredRows.Count);
+        Assert.IsTrue(filteredRows.All(row => row.Description == "Compra 50%_ \\AbC movimento sintético"));
+        Assert.IsTrue(filteredRows.All(row => row.CategoryName == "Categoria filtrada"));
+
+        // Uma categoria de sistema usa somente escopo vazio e ainda pode nomear a anotação própria do titular.
+        fixture.Context.Set<Category>().Add(Category.Create(
+            ExportSystemCategoryId,
+            userId: null,
+            isSystem: true,
+            "Categoria do sistema",
+            "categoria-do-sistema"));
+        fixture.Context.Set<FinancialTransaction>().Add(CreateMovement(
+            ExportSystemCategoryTransactionId,
+            OwnerId,
+            OwnerCardId,
+            "owner-filter-card",
+            "export-system-category",
+            "movimento de categoria de sistema",
+            "2026-11-22",
+            "POSTED",
+            "TARIFA"));
+        await fixture.Context.SaveChangesAsync();
+        fixture.Context.Set<TransactionAnnotation>().Add(TransactionAnnotation.Create(
+            ExportSystemCategoryTransactionId,
+            OwnerId,
+            ExportSystemCategoryId,
+            Guid.Empty,
+            "observação permitida",
+            new DateTimeOffset(2026, 11, 23, 12, 0, 0, TimeSpan.Zero)));
+        await fixture.Context.SaveChangesAsync();
+
+        var allOwnedCardRows = await ReadExportRowsAsync(
+            reader.ReadAsync(
+                new ValidatedTransactionExportQuery(
+                    OwnerId, OwnerConnectionId, OwnerCardId, null, null, null, null, null),
+                CancellationToken.None),
+            CancellationToken.None);
+        var systemCategoryRow = allOwnedCardRows.Single(row => row.Description == "movimento de categoria de sistema");
+        Assert.AreEqual("Categoria do sistema", systemCategoryRow.CategoryName);
+        Assert.AreEqual("observação permitida", systemCategoryRow.Note);
+
+        // O filtro pela categoria de outro titular não revela nome nem movimentos associados a terceiros.
+        var foreignCategoryRows = await ReadExportRowsAsync(
+            reader.ReadAsync(
+                new ValidatedTransactionExportQuery(
+                    OwnerId, OwnerConnectionId, OwnerCardId, OtherCategoryId, null, null, null, null),
+                CancellationToken.None),
+            CancellationToken.None);
+        Assert.AreEqual(0, foreignCategoryRows.Count);
+    }
+
+    // Uma escrita confirmada após o primeiro yield não altera o snapshot exportado e a seleção coincide com a lista.
+    [TestMethod]
+    public async Task ExportReaderKeepsSnapshotStableDuringConcurrentInsertAndMatchesListPages()
+    {
+        await using var fixture = DisposablePostgresMigrationFixture.CreateValidated();
+        await fixture.ResetToEmptySchemaAsync();
+        await fixture.Context.Database.MigrateAsync(PostgreSqlPersistenceTests.CoreMigrationId);
+        await SeedFilterGraphAsync(fixture.Context);
+
+        fixture.Context.Set<FinancialTransaction>().AddRange(Enumerable.Range(1, 105).Select(index => CreateMovement(
+            Guid.Parse($"00000000-0000-0000-0000-{index + 1000:D12}"),
+            OwnerId,
+            OwnerCardId,
+            "owner-filter-card",
+            $"export-concurrent-seed-{index:D3}",
+            $"movimento concorrência {index:D3}",
+            "2026-11-20",
+            "POSTED",
+            "TARIFA")));
+        await fixture.Context.SaveChangesAsync();
+
+        var criteria = new ValidatedTransactionExportQuery(
+            OwnerId, OwnerConnectionId, null, null, null, null, null, null);
+        var exportRows = new List<TransactionExportMovement>();
+        var enumerator = new TransactionExportReader(fixture.Context)
+            .ReadAsync(criteria, CancellationToken.None)
+            .GetAsyncEnumerator();
+        try
+        {
+            Assert.IsTrue(await enumerator.MoveNextAsync());
+            exportRows.Add(enumerator.Current);
+
+            // As duas páginas da lista veem o mesmo estado estável antes da escrita concorrente.
+            await using var listContext = CreateContext();
+            var listHandler = new GetTransactionsQueryHandler(
+                new SyncRunCurrentConnectionReader(listContext),
+                new TransactionCardOwnershipReader(listContext),
+                new TransactionMovementReader(listContext));
+            var firstPage = await listHandler.Handle(
+                new GetTransactionsQuery(OwnerId, Page: "1", PageSize: "100"),
+                CancellationToken.None);
+            var secondPage = await listHandler.Handle(
+                new GetTransactionsQuery(OwnerId, Page: "2", PageSize: "100"),
+                CancellationToken.None);
+            Assert.AreEqual(115, firstPage.Page?.FilteredCount);
+            Assert.AreEqual(115, secondPage.Page?.FilteredCount);
+            var listDescriptions = firstPage.Page!.Items.Select(item => item.Description)
+                .Concat(secondPage.Page!.Items.Select(item => item.Description))
+                .ToArray();
+
+            // Um contexto independente confirma uma inserção enquanto o cursor/snapshot de exportação continua aberto.
+            await using (var concurrentContext = CreateContext())
+            {
+                concurrentContext.Set<FinancialTransaction>().Add(CreateMovement(
+                    ExportConcurrentTransactionId,
+                    OwnerId,
+                    OwnerCardId,
+                    "owner-filter-card",
+                    "export-concurrent-insert",
+                    "movimento concorrente após snapshot",
+                    "2026-11-20",
+                    "POSTED",
+                    "TARIFA"));
+                await concurrentContext.SaveChangesAsync();
+            }
+
+            while (await enumerator.MoveNextAsync())
+            {
+                exportRows.Add(enumerator.Current);
+            }
+
+            Assert.AreEqual(115, exportRows.Count);
+            CollectionAssert.AreEqual(listDescriptions, exportRows.Select(row => row.Description).ToArray());
+            Assert.IsFalse(exportRows.Any(row => row.Description == "movimento concorrente após snapshot"));
+        }
+        finally
+        {
+            await enumerator.DisposeAsync();
+        }
+
+        // Exportação é somente leitura de snapshots e não cria qualquer execução de sincronização.
+        Assert.AreEqual(0, await fixture.Context.Set<SyncRun>().CountAsync());
+    }
+
+    // Cancelamento após uma linha interrompe a enumeração com exceção, não como fim normal de arquivo completo.
+    [TestMethod]
+    public async Task ExportReaderPropagatesMidStreamCancellationAndReleasesSnapshot()
+    {
+        await using var fixture = DisposablePostgresMigrationFixture.CreateValidated();
+        await fixture.ResetToEmptySchemaAsync();
+        await fixture.Context.Database.MigrateAsync(PostgreSqlPersistenceTests.CoreMigrationId);
+        await SeedMovementGraphAsync(fixture.Context);
+        using var cancellation = new CancellationTokenSource();
+        var enumerator = new TransactionExportReader(fixture.Context)
+            .ReadAsync(
+                new ValidatedTransactionExportQuery(
+                    OwnerId, OwnerConnectionId, null, null, null, null, null, null),
+                cancellation.Token)
+            .GetAsyncEnumerator();
+        var partialRows = new List<TransactionExportMovement>();
+
+        try
+        {
+            Assert.IsTrue(await enumerator.MoveNextAsync());
+            partialRows.Add(enumerator.Current);
+            cancellation.Cancel();
+
+            await Assert.ThrowsAsync<OperationCanceledException>(async () =>
+            {
+                // O consumidor recebe cancelamento em vez de um false que significaria EOF bem-sucedido.
+                var completed = await enumerator.MoveNextAsync();
+                Assert.IsFalse(completed);
+            });
+        }
+        finally
+        {
+            await enumerator.DisposeAsync();
+        }
+
+        Assert.AreEqual(1, partialRows.Count);
+        Assert.AreEqual(System.Data.ConnectionState.Closed, fixture.Context.Database.GetDbConnection().State);
+        Assert.AreEqual(0, await fixture.Context.Set<SyncRun>().CountAsync());
+    }
+
+    // Falha ao abrir a persistência ocorre antes da primeira linha e não pode ser confundida com seleção vazia.
+    [TestMethod]
+    public async Task ExportReaderFailsBeforeYieldWhenPostgreSqlIsUnavailable()
+    {
+        var optionsBuilder = new DbContextOptionsBuilder<FinoraDbContext>();
+        FinoraDbContextConfiguration.Configure(
+            optionsBuilder,
+            "Host=127.0.0.1;Port=1;Database=finora_integration_test;Username=finora_test;Password=synthetic;Timeout=1;Pooling=false");
+        await using var context = new FinoraDbContext(optionsBuilder.Options);
+        var enumerator = new TransactionExportReader(context)
+            .ReadAsync(
+                new ValidatedTransactionExportQuery(
+                    OwnerId, OwnerConnectionId, null, null, null, null, null, null),
+                CancellationToken.None)
+            .GetAsyncEnumerator();
+
+        try
+        {
+            var failure = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            {
+                // Nenhuma linha é produzida antes que a conexão e o snapshot estejam disponíveis.
+                var hasRow = await enumerator.MoveNextAsync();
+                Assert.IsFalse(hasRow);
+            });
+            Assert.IsInstanceOfType<NpgsqlException>(failure.InnerException);
+        }
+        finally
+        {
+            await enumerator.DisposeAsync();
+        }
+
+        Assert.AreEqual(System.Data.ConnectionState.Closed, context.Database.GetDbConnection().State);
     }
 
     // Categoria de outro titular e ID inexistente produzem o mesmo conjunto vazio no filtro persistido.
@@ -599,8 +881,10 @@ public sealed class PostgreSqlTransactionsQueryTests
             Search: search,
             Page: page.ToString(CultureInfo.InvariantCulture),
             PageSize: pageSize.ToString(CultureInfo.InvariantCulture));
-        Assert.IsTrue(TransactionQueryFilterValidator.TryValidate(request, out var filters));
+        Assert.IsTrue(TransactionQueryFilterValidator.TryValidate(request.FilterInput, out var filters));
         Assert.IsNotNull(filters);
+        Assert.IsTrue(TransactionQueryFilterValidator.TryValidatePagination(
+            request.Page, request.PageSize, out var validatedPage, out var validatedPageSize));
 
         return new ValidatedTransactionsQuery(
             filters.UserId,
@@ -611,8 +895,22 @@ public sealed class PostgreSqlTransactionsQueryTests
             filters.From,
             filters.ToExclusive,
             filters.Search,
-            filters.Page,
-            filters.PageSize);
+            validatedPage,
+            validatedPageSize);
+    }
+
+    // Consome o contrato incremental sem alterar a ordem e só materializa a lista na fixture de teste.
+    private static async Task<IReadOnlyList<TransactionExportMovement>> ReadExportRowsAsync(
+        IAsyncEnumerable<TransactionExportMovement> stream,
+        CancellationToken cancellationToken)
+    {
+        var rows = new List<TransactionExportMovement>();
+        await foreach (var row in stream.WithCancellation(cancellationToken))
+        {
+            rows.Add(row);
+        }
+
+        return rows;
     }
 
     // A adaptação mantém apenas filtros já validados e remove paginação antes de consultar o resumo.

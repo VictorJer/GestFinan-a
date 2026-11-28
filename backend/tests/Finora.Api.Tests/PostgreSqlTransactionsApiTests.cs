@@ -2,6 +2,8 @@ using System.Data.Common;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Runtime.CompilerServices;
+using System.Text;
 using System.Text.Json;
 using Finora.Api.Authentication;
 using Finora.Application.FinancialData;
@@ -157,6 +159,100 @@ public sealed class PostgreSqlTransactionsApiTests
         Assert.IsFalse(json.Contains("totalBy", StringComparison.OrdinalIgnoreCase));
         Assert.IsFalse(json.Contains(userId.ToString("D"), StringComparison.OrdinalIgnoreCase));
         Assert.AreEqual(0, await fixture.Context.Set<SyncRun>().CountAsync());
+    }
+
+    // A rota exige challenge Bearer e só entrega o CSV completo, com BOM, nome fixo e cache desabilitado.
+    [TestMethod]
+    public async Task TransactionsExportRouteReturnsCompleteCsvAttachmentAndRequiresBearer()
+    {
+        await using var fixture = await PostgreSqlAuthenticationFixture.CreateAsync();
+        var userId = await fixture.SeedUserAsync();
+        await SeedMovementGraphAsync(fixture.Context, userId);
+
+        using var anonymous = await GetTransactionExportAsync(fixture.Client);
+        await PostgreSqlBearerTests.AssertChallengeAsync(anonymous);
+
+        var token = await fixture.TokenAsync();
+        using var response = await GetTransactionExportAsync(fixture.Client, token);
+
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+        Assert.AreEqual("text/csv", response.Content.Headers.ContentType?.MediaType);
+        Assert.AreEqual("utf-8", response.Content.Headers.ContentType?.CharSet);
+        Assert.AreEqual("attachment", response.Content.Headers.ContentDisposition?.DispositionType);
+        Assert.AreEqual("movimentos.csv", response.Content.Headers.ContentDisposition?.FileName?.Trim('"'));
+        Assert.IsTrue(response.Headers.CacheControl?.NoStore);
+
+        var bytes = await response.Content.ReadAsByteArrayAsync();
+        CollectionAssert.AreEqual(new byte[] { 0xEF, 0xBB, 0xBF }, bytes.Take(3).ToArray());
+        var csv = Encoding.UTF8.GetString(bytes, 3, bytes.Length - 3);
+        var rows = csv.Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
+        CollectionAssert.AreEqual(
+            new[]
+            {
+                "descricao;dataOriginal;dataTecnica;valor;moeda;natureza;situacao;categoria;observacao",
+                "pagamento de fatura sintético;2026-11-22;2026-11-22;-9.10;USD;BillPayment;Effective;;",
+                "tarifa pendente sintética;2026-11-21;2026-11-21;4.25;EUR;Fee;Pending;;",
+                "movimento ambíguo sintético;2026-99-99T00:00:00Z;;17.25;BRL;Unknown;Effective;Categoria sintética;nota sintética do titular"
+            },
+            rows);
+        Assert.IsFalse(csv.Contains("external-transaction-sentinel", StringComparison.Ordinal));
+        Assert.IsFalse(csv.Contains("external-account-sentinel", StringComparison.Ordinal));
+        Assert.IsFalse(csv.Contains(userId.ToString("D"), StringComparison.OrdinalIgnoreCase));
+        Assert.AreEqual(0, await fixture.Context.Set<SyncRun>().CountAsync());
+
+        // Logout revoga o mesmo jti; uma chamada nova não pode reutilizar nem baixar novamente o arquivo.
+        using var logoutRequest = new HttpRequestMessage(HttpMethod.Post, "/api/auth/logout");
+        logoutRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        using var logout = await fixture.Client.SendAsync(logoutRequest);
+        Assert.AreEqual(HttpStatusCode.NoContent, logout.StatusCode);
+        using var revoked = await GetTransactionExportAsync(fixture.Client, token);
+        await PostgreSqlBearerTests.AssertChallengeAsync(revoked);
+    }
+
+    // Rejeita paginação, oculta cartão alheio como ausente, sanitiza indisponibilidade e preserva 409 ambíguo.
+    [TestMethod]
+    public async Task TransactionsExportRouteMapsValidationOwnershipAmbiguityAndUnavailableFailures()
+    {
+        var reader = new FaultingExportReader();
+        await using var fixture = await PostgreSqlAuthenticationFixture.CreateAsync(services =>
+        {
+            services.RemoveAll<ITransactionExportReader>();
+            services.AddSingleton<ITransactionExportReader>(reader);
+        });
+        var ownerId = await fixture.SeedUserAsync();
+        await SeedMovementGraphAsync(fixture.Context, ownerId);
+        var token = await fixture.TokenAsync();
+
+        using var invalidPage = await GetTransactionExportAsync(fixture.Client, token, "?page=");
+        await AssertProblemAsync(invalidPage, HttpStatusCode.BadRequest, "REQUEST_INVALID_INPUT");
+
+        var foreignUserId = await fixture.SeedUserAsync("other-owner@example.invalid");
+        await AddConnectionAsync(fixture.Context, foreignUserId, ForeignConnectionId, "foreign-connection-sentinel");
+        fixture.Context.Set<CardAccount>().Add(CardAccount.Create(
+            ForeignCardId, foreignUserId, ForeignConnectionId, "foreign-card-sentinel", "USD"));
+        await fixture.Context.SaveChangesAsync();
+        using var foreignCard = await GetTransactionExportAsync(
+            fixture.Client, token, $"?cardId={ForeignCardId:D}");
+        using var missingCard = await GetTransactionExportAsync(
+            fixture.Client, token, $"?cardId={MissingCardId:D}");
+        var foreignProblem = await AssertProblemAsync(foreignCard, HttpStatusCode.NotFound, "RESOURCE_NOT_FOUND");
+        var missingProblem = await AssertProblemAsync(missingCard, HttpStatusCode.NotFound, "RESOURCE_NOT_FOUND");
+        Assert.AreEqual(foreignProblem.GetProperty("title").GetString(), missingProblem.GetProperty("title").GetString());
+        Assert.IsFalse((await foreignCard.Content.ReadAsStringAsync()).Contains(ForeignCardId.ToString("D")));
+
+        reader.Failure = new InvalidOperationException(
+            "export-provider-sentinel",
+            new SyntheticDatabaseUnavailableException());
+        using var unavailable = await GetTransactionExportAsync(fixture.Client, token);
+        await AssertProblemAsync(unavailable, HttpStatusCode.ServiceUnavailable, "DEPENDENCY_UNAVAILABLE");
+        Assert.AreEqual("application/problem+json", unavailable.Content.Headers.ContentType?.MediaType);
+        Assert.IsFalse(fixture.Factory.Logs.Text.Contains("export-provider-sentinel", StringComparison.Ordinal));
+        Assert.IsFalse(fixture.Factory.Logs.Text.Contains("database-sentinel", StringComparison.Ordinal));
+
+        reader.Failure = null;
+        await AddConnectionAsync(fixture.Context, ownerId, SecondOwnerConnectionId, "owner-second-connection-sentinel");
+        using var ambiguous = await GetTransactionExportAsync(fixture.Client, token);
+        await AssertProblemAsync(ambiguous, HttpStatusCode.Conflict, "RESOURCE_CONFLICT");
     }
 
     // Um PATCH confirmado altera somente a categoria; filtros com data técnica nula conciliam lista e dashboard.
@@ -518,6 +614,21 @@ public sealed class PostgreSqlTransactionsApiTests
         return await client.SendAsync(request);
     }
 
+    // O helper mantém autenticação e filtros locais à requisição protegida de exportação.
+    private static async Task<HttpResponseMessage> GetTransactionExportAsync(
+        HttpClient client,
+        string? token = null,
+        string query = "")
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/api/transactions/export" + query);
+        if (token is not null)
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        }
+
+        return await client.SendAsync(request);
+    }
+
     // A requisição do dashboard mantém filtros em query string e autenticação isolada por chamada.
     private static async Task<HttpResponseMessage> GetDashboardAsync(
         HttpClient client,
@@ -618,6 +729,31 @@ public sealed class PostgreSqlTransactionsApiTests
                     Array.Empty<TransactionNatureCountSummary>(),
                     Array.Empty<TransactionSituationCountSummary>(),
                     new TransactionImportCoverageSummary(null, null, null)));
+    }
+
+    // O double falha somente ao enumerar para provar que a API não serve o cabeçalho parcial como arquivo válido.
+    private sealed class FaultingExportReader : ITransactionExportReader
+    {
+        public Exception? Failure { get; set; }
+
+        public IAsyncEnumerable<TransactionExportMovement> ReadAsync(
+            ValidatedTransactionExportQuery query,
+            CancellationToken cancellationToken) => EnumerateAsync(Failure, cancellationToken);
+
+        // A exceção surge depois do cabeçalho temporário e deve atravessar o materializador até a fronteira HTTP.
+        private static async IAsyncEnumerable<TransactionExportMovement> EnumerateAsync(
+            Exception? failure,
+            [EnumeratorCancellation] CancellationToken cancellationToken)
+        {
+            await Task.Yield();
+            cancellationToken.ThrowIfCancellationRequested();
+            if (failure is not null)
+            {
+                throw failure;
+            }
+
+            yield break;
+        }
     }
 
     // DbException representa uma falha de persistência tipada; sua mensagem adversarial não deve ser serializada.

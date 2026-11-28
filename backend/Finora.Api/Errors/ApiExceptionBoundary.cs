@@ -23,7 +23,7 @@ internal sealed class ApiExceptionBoundary(RequestDelegate next, ILogger<ApiExce
         {
             var acceptanceIndeterminate = exception is SyncRunAcceptanceIndeterminateException;
             var unavailable = exception is AuthenticationUnavailableException or CategoryCatalogUnavailableException
-                or DbException or DbUpdateException;
+                || ContainsPersistenceFailure(exception);
             var status = unavailable || acceptanceIndeterminate
                 ? StatusCodes.Status503ServiceUnavailable
                 : StatusCodes.Status500InternalServerError;
@@ -44,5 +44,20 @@ internal sealed class ApiExceptionBoundary(RequestDelegate next, ILogger<ApiExce
 
             await ApiProblemDetails.WriteAsync(context, status, code, title);
         }
+    }
+
+    // EF Core pode envolver falhas Npgsql de abertura da conexão em InvalidOperationException.
+    private static bool ContainsPersistenceFailure(Exception exception)
+    {
+        // Percorre apenas a cadeia causal para classificar falhas tipadas sem inspecionar mensagens externas.
+        for (Exception? current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is DbException or DbUpdateException)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

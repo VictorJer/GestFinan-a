@@ -48,6 +48,8 @@ public static class AuthenticationServiceCollectionExtensions
                         || type == typeof(GetCurrentCardsHandler)
                         || type == typeof(GetTransactionsQueryHandler)
                         || type == typeof(GetTransactionDashboardQueryHandler)
+                        // O caso de uso só é habilitado junto aos leitores de titularidade da composição autenticada.
+                        || type == typeof(GetTransactionExportQueryHandler)
                         || type == typeof(UpdateTransactionAnnotationHandler)
                         // A recorrência só registra handlers protegidos quando a composição autenticada está disponível.
                         || type == typeof(GetTransactionRecurrenceCandidatesHandler)
