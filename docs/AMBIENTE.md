@@ -1985,3 +1985,195 @@ O restore bloqueado `dotnet restore backend/Finora.slnx --locked-mode` passou; t
 As classes que exigem PostgreSQL/RabbitMQ não foram repetidas nesta seleção; suas evidências com dependências descartáveis permanecem separadas nas tarefas 3.1, 4.1 e 4.2 acima. `openspec validate fnr-025-imagem-operacao-api --strict` passou; `git diff --check` não encontrou erro de whitespace e emitiu somente avisos informativos de conversão LF/CRLF para `docs/AMBIENTE.md`, `docs/BACKLOG.md` e `docs/TDD.md`. Os alvos Markdown locais nas linhas adicionadas dos documentos e nos artefatos da mudança OpenSpec foram resolvidos; URLs externas não foram consultadas.
 
 A revisão do diff e da composição confirmou que não houve alteração em fontes C#, contratos HTTP, arquivos de migration ou workflow de deploy; o único arquivo novo sob `backend/` é o Dockerfile. A busca por `Database.Migrate`, `MigrateAsync`, `EnsureCreated` e `EnsureDeleted` em `backend/Finora.Api` não encontrou chamadas, e o entry point não executa migration no startup. A evidência específica da tarefa 3.1 já havia confirmado lista de migrations igual antes/depois de iniciar a imagem com migrations previamente aplicadas de forma explícita. Nenhum serviço externo, migration, deploy, publicação ou check GitHub foi executado nesta validação. Os resultados são locais e a mudança aguarda revisão/aceite humano.
+
+## FNR-026 — preflight PostgreSQL hospedado (tarefa 2.1, 29/11/2026)
+
+`backend/Finora.DatabasePreflight` é uma ferramenta administrativa separada da API e sem dependências NuGet novas. Ela recebe host, porta, database, major PostgreSQL, limite de conexões informado pelo plano, orçamento do pool da aplicação e reserva operacional como argumentos não secretos. A connection string deve chegar exclusivamente por `ConnectionStrings__Finora`, injetada por mecanismo protegido; não deve ser passada em argumento, arquivo versionado ou log.
+
+Por padrão, a ferramenta só valida em memória o destino único (host/porta/database exatos), `SSL Mode=VerifyFull` e o limite `Maximum Pool Size` contra o orçamento definido. `VerifyFull` exige validação TLS do certificado e do host no Npgsql 10.0.3. O comando padrão não resolve DNS nem abre sockets; destinos ausentes/divergentes, TLS inferior ou orçamento acima dos limites são recusados sem imprimir valores de configuração. O valor de `Trust Server Certificate` não é usado como controle: no Npgsql 10 ele é obsoleto e não tem efeito.
+
+Somente com `--connect-read-only` a ferramenta abre a conexão, depois das validações em memória, e executa uma transação PostgreSQL `READ ONLY`. Nessa transação consulta o major real, o database, `max_connections` e a lista de migrations aplicadas/pendentes/desconhecidas via EF Core; não executa migrations, cria schema ou altera dados. O major, database ou limite divergente torna o preflight inconclusivo/recusado; migrations pendentes retornam código 2 e mantêm bloqueado o merge/deploy dependente. Nenhum resultado de destino remoto foi obtido nesta tarefa.
+
+Exemplo com valores inteiramente sintéticos para validar somente configuração; a variável de conexão não é exibida nem incluída no comando:
+
+```powershell
+# Carregue ConnectionStrings__Finora por um secret store autorizado; não digite seu valor no histórico do shell.
+
+# Confere os parâmetros sintéticos e termina antes de qualquer acesso de rede.
+dotnet run --project backend/Finora.DatabasePreflight/Finora.DatabasePreflight.csproj -- --expected-host db.example.invalid --expected-port 5432 --expected-database finora_hosted --expected-major 18 --plan-max-connections 40 --application-pool-budget 20 --reserved-connections 5
+
+# A inspeção remota read-only exige autorização operacional própria e destino previamente conferido.
+dotnet run --project backend/Finora.DatabasePreflight/Finora.DatabasePreflight.csproj -- --expected-host db.example.invalid --expected-port 5432 --expected-database finora_hosted --expected-major 18 --plan-max-connections 40 --application-pool-budget 20 --reserved-connections 5 --connect-read-only
+```
+
+Validação local da ferramenta: `HostedDatabasePreflightTests` passou **8/8** sem DNS/conexão; ausência de connection string, divergências de host/porta/database, TLS inferior e limites de pool/plano foram rejeitados. Execuções CLI adicionais rejeitaram connection string ausente e host divergente (código 1); uma configuração sintética compatível terminou no modo padrão com código 0 e informou que nenhuma conexão de rede foi aberta. Senhas sentinela não apareceram na saída. Não houve acesso à Neon, serviço hospedado, dados persistentes, migration ou configuração externa. Os limites efetivos de plano, destino/major reais e histórico aplicado continuam pendentes de autorização e conferência na tarefa 2.3.
+
+## FNR-026 — fluxo administrativo de migrations (tarefa 2.2)
+
+O projeto alvo **e** o startup do `dotnet-ef` são `backend/Finora.Infrastructure/Finora.Infrastructure.csproj`: `FinoraDbContextFactory` fornece o contexto de design-time sem iniciar `Finora.Api`. O manifesto raiz `.config/dotnet-tools.json` fixa `dotnet-ef` em 10.0.15. Para qualquer destino persistente, a connection string Npgsql direta deve ser injetada em `ConnectionStrings__Finora` por fonte protegida; não usar `--connection`, argumentos, histórico do shell, arquivos versionados ou logs para transportar credenciais. As etapas abaixo são manuais e fail-closed: **qualquer** erro, divergência ou estado desconhecido bloqueia a integração que habilitaria o deploy. Nenhuma migration é executada no startup.
+
+### Revisão do diff e backup pré-migration
+
+Substitua os IDs de exemplo pelos IDs exatos da revisão aprovada. `$FromMigration` é a última migration aplicada e confirmada no destino; `$TargetMigration` é a última migration da revisão a liberar. Para um banco vazio, use `0` como origem. Scripts são artefatos de revisão, não autorização para aplicá-los.
+
+```powershell
+# Preencha somente metadados não secretos conforme a autorização e o preflight do destino.
+$ExpectedHost = '<host-conferido>'
+$ExpectedPort = 5432
+$ExpectedDatabase = '<database-conferido>'
+$ExpectedPostgresMajor = 18
+$PlanMaxConnections = 40
+$ApplicationPoolBudget = 20
+$ReservedConnections = 5
+$MigrationUser = '<usuario-administrativo>'
+
+# Configure somente caminhos não secretos e crie artefatos fora do repositório, na pasta local aprovada.
+$Project = 'backend/Finora.Infrastructure/Finora.Infrastructure.csproj'
+$TargetMigration = '20261128011938_AddInvestmentPortfolio'
+$FromMigration = '20261126003137_Fnr038RecurrenceAssistance'
+$ArtifactDirectory = Join-Path $env:LOCALAPPDATA ('Temp/opencode/fnr-026-migrations/' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $ArtifactDirectory -Force | Out-Null
+
+# Restrinja os artefatos desta execução ao operador e SYSTEM antes de gravar SQL ou backup.
+$CurrentIdentity = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+icacls $ArtifactDirectory /inheritance:r /grant:r "$($CurrentIdentity):(OI)(CI)F" 'SYSTEM:(OI)(CI)F' | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'Não foi possível proteger a pasta dos artefatos; interrompa o procedimento.' }
+
+$SqlDiff = Join-Path $ArtifactDirectory 'migration-diff.sql'
+$BackupFile = Join-Path $ArtifactDirectory 'pre-migration.dump'
+
+# Consulte o destino em transação somente leitura; código 2 requer revisão das pendências, não é aprovação de deploy.
+dotnet run --project backend/Finora.DatabasePreflight/Finora.DatabasePreflight.csproj -- --expected-host $ExpectedHost --expected-port $ExpectedPort --expected-database $ExpectedDatabase --expected-major $ExpectedPostgresMajor --plan-max-connections $PlanMaxConnections --application-pool-budget $ApplicationPoolBudget --reserved-connections $ReservedConnections --connect-read-only
+$PreflightExitCode = $LASTEXITCODE
+if ($PreflightExitCode -notin @(0, 2)) { throw 'Preflight recusado ou inconclusivo; migration e integração bloqueadas.' }
+
+# Identifique as migrations aplicadas e pendentes para selecionar o FROM exato e confrontar o diff revisado.
+dotnet ef migrations list --project $Project --startup-project $Project --context FinoraDbContext
+if ($LASTEXITCODE -ne 0) { throw 'Não foi possível confirmar o histórico; migration e integração bloqueadas.' }
+
+# Gere e revise o SQL entre o histórico aplicado confirmado e o alvo; para base vazia, a origem é 0.
+dotnet ef migrations script $FromMigration $TargetMigration --project $Project --startup-project $Project --context FinoraDbContext --output $SqlDiff
+if ($LASTEXITCODE -ne 0) { throw 'Falha ao gerar o diff; migration e integração bloqueadas.' }
+
+# Use PGPASSFILE de fonte protegida e ACL privada; os campos abaixo são parâmetros não secretos do destino já autorizado.
+pg_dump --format=custom --no-owner --no-privileges --file $BackupFile --host $ExpectedHost --port $ExpectedPort --username $MigrationUser --dbname $ExpectedDatabase
+if ($LASTEXITCODE -ne 0) { throw 'Falha no backup; migration e integração bloqueadas.' }
+
+# Valide que o arquivo pode ser lido antes de qualquer DDL e mantenha-o preservado fora do repositório.
+pg_restore --list $BackupFile | Out-File -FilePath (Join-Path $ArtifactDirectory 'backup-contents.txt') -Encoding utf8
+if ($LASTEXITCODE -ne 0) { throw 'Backup não validado; migration e integração bloqueadas.' }
+Get-FileHash -Algorithm SHA256 $BackupFile | Select-Object Algorithm, Hash
+```
+
+`pg_dump` produz um backup lógico consistente do database, não backup de roles/cluster nem recuperação point-in-time. Antes de usar o fluxo persistente, confirme política e retenção do provedor e que a recuperação compatível está disponível. Uma recuperação validada restaura para database/instância isolada e nova, com roles/extensões necessárias preparadas e `pg_restore --exit-on-error --no-owner --no-privileges --dbname <database-isolado> <backup>`; comparar histórico e objetos antes de qualquer cutover. **Não** use `pg_restore --clean`, `database update 0` ou downgrade contra o database ativo. Falha parcial ou histórico incerto exige parar, preservar evidências, conferir o estado read-only e seguir recuperação autorizada; não repetir às cegas nem reverter migration destrutiva.
+
+### Aplicação explícita e barreira pré-deploy
+
+Antes da aplicação, a conferência read-only da tarefa 2.1 precisa confirmar destino/major/limites. O código de saída `2` indica migrations pendentes e/ou desconhecidas: só é aceitável **para entrar neste passo** quando a saída sanitizada mostra zero desconhecidas e `dotnet ef migrations list` confirma que as pendências correspondem exatamente ao diff revisado. Se houver migration desconhecida, estado ambíguo, código `1` ou divergência, encerre o procedimento. Depois do update, o mesmo preflight deve terminar com código `0` e zero migrations pendentes/desconhecidas. Não interpretar o `2` como autorização para merge/deploy.
+
+```powershell
+# A fonte protegida injeta ConnectionStrings__Finora e PGPASSFILE; não copiar seus valores para esta sessão ou para o log.
+$Project = 'backend/Finora.Infrastructure/Finora.Infrastructure.csproj'
+$TargetMigration = '20261128011938_AddInvestmentPortfolio'
+
+# Aplique somente o alvo aprovado por comando administrativo direto; a API não é iniciada.
+dotnet ef database update $TargetMigration --project $Project --startup-project $Project --context FinoraDbContext
+if ($LASTEXITCODE -ne 0) { throw 'Migration falhou ou ficou inconclusiva; não integrar nem disparar deploy.' }
+
+# Refaça a inspeção em transação read-only; só saída 0 libera a revisão dependente para o gate de PR.
+dotnet run --project backend/Finora.DatabasePreflight/Finora.DatabasePreflight.csproj -- --expected-host $ExpectedHost --expected-port $ExpectedPort --expected-database $ExpectedDatabase --expected-major $ExpectedPostgresMajor --plan-max-connections $PlanMaxConnections --application-pool-budget $ApplicationPoolBudget --reserved-connections $ReservedConnections --connect-read-only
+if ($LASTEXITCODE -ne 0) { throw 'Pós-migration não confirmado; não integrar nem disparar deploy.' }
+```
+
+A condição `if ($LASTEXITCODE -ne 0) { throw ... }` é intencional porque `$ErrorActionPreference` sozinho não é uma barreira confiável para todos os executáveis nativos PowerShell. Não há comando de deploy neste roteiro; sucesso da migration é pré-condição, não integração automática nem autorização para operação externa. O workflow de publicação, revisão/required checks e eventual bloqueio verificável são tratados separadamente nas tarefas 3.1–3.3.
+
+### Evidência local descartável
+
+Em 29/11/2026, a sequência foi validada por `dotnet-ef` 10.0.15 contra PostgreSQL 18 em container exclusivo, com porta dinâmica restrita a loopback, dados em `tmpfs` e nenhum volume/mount. O ensaio local usou `SSL Mode=Disable` somente na conexão sintética de loopback; não altera a exigência `VerifyFull` do preflight nem autoriza replicar essa configuração em destino hospedado. Nenhum container ou banco preexistente foi utilizado. A partir do schema vazio, `database update` aplicou a cadeia até `20261128011938_AddInvestmentPortfolio`; em seguida, no mesmo banco descartável, houve retorno ao predecessor, backup custom validado por `pg_restore --list`, restauração em database isolado e novo `database update` para o alvo. O histórico do database restaurado permaneceu no predecessor e o database principal terminou no alvo. Os scripts SQL foram gerados fora do repositório.
+
+Para testar a barreira de falha, o container descartável foi parado e a mesma operação `database update` foi apontada à porta que ele havia ocupado. O comando falhou por indisponibilidade; a sequência fail-closed encerrou antes do marcador local de continuação, que permaneceu ausente. O marcador era apenas um sentinel do ensaio, **não** um deploy. Isso demonstra o comportamento do comando/operador local em falha de conexão, não a configuração do GitHub, proteção de branch, execução do Render, backup/restauração de destino persistente ou sucesso de migration no Neon. Credenciais e dados de teste foram sintéticos; o container, seus artefatos e a conexão foram descartados ao final. Nenhum serviço persistente, API, Neon ou Render foi acessado.
+
+## FNR-026 — observações iniciais do preflight Neon (tarefa 2.3, 29/11/2026)
+
+O titular autorizou pelo harness somente a identificação do projeto e a leitura de metadados do Neon; não autorizou backup, escrita, migration, mudança de configuração, leitura de dados financeiros, nem ativação/recovery de compute. A lista read-only retornou um único projeto (`little-fire-11633999`), PostgreSQL configurado em major 18 na região `aws-sa-east-1`, assinatura reportada como `free_v3`, autoscaling configurado em 0,25–2 CU, limite de 10 branches, limite lógico de 1 GiB e retenção histórica reportada de seis horas. Esses valores são metadados da configuração, não confirmação de custo faturado, `max_connections` real ou capacidade recuperável.
+
+A branch padrão `production` (`br-holy-field-b602jsfx`) consta **archived** e sem proteção (`protected=false`); o database listado é `neondb`, com tamanho lógico aproximado de 30 MiB. O endpoint read-write consta `idle`, com suspensão registrada, e sem pooler habilitado. Não foi obtida connection string nem aberto socket/SQL. A configuração do projeto reporta major 18, mas major do servidor, limite real de conexões e histórico de migrations **não foram observados**; a compatibilidade com uma versão hospedada ativa também não foi estabelecida. Custos/quotas efetivos e plano de recuperação aplicável permanecem sem confirmação.
+
+Na primeira observação, o preflight parou antes de consultar o compute: uma consulta SQL somente de leitura poderia reativá-lo e consumir cota/custo, e a branch constava arquivada. Naquele momento, não se inferiu schema vazio ou ausência de migrations. A consulta autorizada posterior e seu resultado estão registrados abaixo; a limitação atual é validar conexão Npgsql/TLS e recuperação, não tornar a branch acessível.
+
+Após autorização explícita do titular, a busca inicial no catálogo não encontrou operação de restore/unarchive no MCP e concluiu provisoriamente que seria necessária intervenção no Console. Não foi iniciada chamada de escrita nem usada automação de navegador. Essa conclusão foi corrigida pela documentação oficial da Neon e pela consulta subsequente: branches arquivadas por inatividade são desarquivadas automaticamente quando acessadas. Ver a atualização do preflight abaixo; não solicitar mais restauração manual.
+
+**Revalidação de metadados anterior à primeira consulta SQL (29/11/2026):** após autorização para inspeção read-only, o projeto `little-fire-11633999` mostrava a branch `production` (`br-holy-field-b602jsfx`) arquivada, endpoint suspenso e sem pooler; não havia snapshots listados. As configurações indicavam PostgreSQL 18, região `aws-sa-east-1`, plano `free_v3`, limite lógico de 1 GiB, retenção de seis horas e autoscaling de 0,25–2 CU. Não foi aberta conexão SQL nessa observação. O status arquivado foi posteriormente superado pelo acesso read-only, que desarquivou a branch automaticamente, conforme a atualização seguinte. Os metadados do plano não confirmam custo faturado, recuperabilidade ou limite efetivo de conexões.
+
+**Autorização reaproveitada antes da consulta (29/11/2026):** o titular confirmou que o preflight read-only poderia acessar a branch existente e ativar compute dentro do plano atual. Naquele momento a documentação sobre o auto-unarchive ainda não tinha sido consultada, portanto a hipótese de ação manual foi substituída pela evidência posterior abaixo. Nenhuma escrita, migration, alteração de dados, plano pago ou publicação foi autorizada por essa confirmação; as autorizações operacionais posteriores e suas restrições estão registradas a seguir.
+
+## FNR-026 — workflow de publicação controlada (tarefa 3.1, implementação local)
+
+`.github/workflows/render-deploy.yml` permanece separado do `ci.yml` e é acionado após a conclusão de `Finora CI`; a etapa de deploy só aceita evento `push` em `main`, conclusão `success` e a variável `FNR_026_RENDER_DEPLOY_GATE=verified`. Essa variável é um bloqueio deliberado: este trabalho local não a configura, e ela não deve ser habilitada antes da verificação real de revisão, required checks e migration da tarefa 3.2.
+
+O script confirma o workflow e a tentativa exatos pela API GitHub, exige os três jobs (`backend-no-postgres`, `backend-postgres`, `frontend`) com `status=completed` e `conclusion=success`, e compara o SHA do run ao HEAD de `main` antes do preflight e imediatamente antes do POST. A credencial GitHub tem somente `actions: read` e `contents: read`; não há checkout do SHA de evento de PR nem execução de código não confiável com o token Render. A publicação exige `FNR_026_RENDER_API_TOKEN` como segredo e `FNR_026_RENDER_SERVICE_ID` como variável; o token Render deve ser limitado à leitura do serviço/deploys e criação de deploy para o serviço-alvo, sem registrar token, cabeçalhos ou payloads.
+
+Antes do acionamento, a API Render precisa confirmar serviço Docker ligado ao repositório/branch esperados, `autoDeployTrigger=off` (ou `autoDeploy=no` legado) e ausência de deploy ativo. O Render recebe somente `commitId` com o SHA validado; o script acompanha um deploy enfileirado apenas se conseguir identificar um único ID para o mesmo SHA e espera estado terminal. A concorrência do job é serial por serviço, não cancela deploy ativo e mantém apenas a pendência mais nova; runs cujo SHA deixou de ser o HEAD são bloqueados sem POST. A API Render não desliga auto-deploy ao receber `commitId`, portanto o workflow falha fechado se a configuração não estiver desligada.
+
+Modo de teste local, sem rede ou credenciais: `node --test .github/scripts/render-deploy.test.mjs`. As fixtures simulam sucesso, falha, job ausente/ignorado/neutro, SHA obsoleto, avanço concorrente de `main`, auto-deploy ativo, deploy em andamento, resposta HTTP 202 e divergência de SHA. Esses testes não consultam GitHub/Render nem comprovam configuração do serviço, execução de workflow ou publicação hospedada; a condição de migration pré-merge continua pendente na tarefa 3.2 e no gate externo.
+
+### Execução autorizada e estado dos gates — 29/11/2026
+
+**Autorização e aprovação:** a aprovação do gate pré-código dos quatro artefatos FNR-026 e das revisões canônicas está registrada nas tarefas OpenSpec. Em 29/11/2026, o titular autorizou acesso Neon read-only com eventual ativação de compute, backup, migrations administrativas previstas, configuração Render, deploy e verificações desta mudança, somente nos planos atuais e sem upgrade/cobrança adicional. Depois, esclareceu que não se deve usar funções de recuperação de backup, reset ou restauração a ponto no tempo. A autorização não cobre commits, push, PR/merge nem sincronização financeira real; não substitui as condições das tarefas OpenSpec nem altera requisitos.
+
+**Neon — preflight read-only realizado parcialmente:** a documentação oficial [Branch archiving](https://neon.com/docs/guides/branch-archiving) confirma que uma branch arquivada por inatividade é desarquivada automaticamente no primeiro acesso; portanto, não era necessária operação de restore manual. Após confirmação do titular de que a consulta read-only e eventual ativação de compute estavam autorizadas, foi feita uma única consulta inicial `SELECT version()` em `little-fire-11633999` / `br-holy-field-b602jsfx` (`production`) / `neondb`. Ela retornou PostgreSQL `18.7`; a branch mudou de `archived` para `ready` e o compute `ep-empty-sun-b6o1ndi4` de `idle` para `active`, conforme metadados posteriores. A configuração segue plano `free_v3`, região `aws-sa-east-1`, autoscaling `0,25–2 CU`, limite lógico de `1 GiB`, pooler desabilitado e retenção histórica configurada de seis horas. O servidor reportou `max_connections=901`; é o valor observado no PostgreSQL, não o limite faturável/garantido do plano nem uma validação do pool da API. Consultas adicionais estritamente read-only confirmaram somente o schema `public`, sem relações de aplicação (tabelas, views, sequências ou tabelas estrangeiras) e sem `__EFMigrationsHistory`. A lista e a agenda de snapshots retornaram vazias. Não foram lidas linhas financeiras, obtida connection string, executado preflight Npgsql/TLS, criado backup, usado recurso de recuperação, aplicado migration ou alterado schema/dados. A ativação do compute ocorreu automaticamente pelo acesso autorizado; o MCP não permite confirmar custo faturado, e nenhum upgrade foi feito.
+
+**Bloqueios após o preflight:** o resultado não valida `SSL Mode=VerifyFull`/host por uma conexão Npgsql da aplicação: o MCP não expõe connection strings/credenciais e permanece somente leitura. Não há versão anterior hospedada conhecida para comparar; o banco não tem tabelas de aplicação nem histórico EF e requer a cadeia de migrations do código antes da primeira publicação. Apesar da retenção histórica configurada em seis horas, não há snapshots nem agenda observados e, pela instrução explícita de não usar funções de recuperação/reset/PITR, a recuperação suficiente não foi comprovada. Assim, não executar migrations até existir uma evidência de backup/recuperação aceitável por meios autorizados e compatibilidade Npgsql/TLS comprovada; a tarefa 2.3 fica aberta pela lacuna de conexão/compatibilidade e a 2.4 fica bloqueada. A proteção de `main` continua configurada, mas a condição de migration pré-merge da 3.2 não foi comprovada. Nenhuma intervenção manual para desarquivar a branch é necessária.
+
+**GitHub — gate configurado, revisão/migration ainda não satisfeitas:** a consulta ao SHA atual de `main` confirmou `f238ebd0126e471ab4ca8cf057801cbdb13c9d58`; o run `46230195709` do `Finora CI` concluiu `success` nos três jobs (`backend-no-postgres`, `backend-postgres`, `frontend`) para esse SHA. O PR #56 está merged, mas a consulta retornou `reviews: []` e `reviewDecision: REVIEW_REQUIRED`; os checks desse PR não são evidência de revisão formal. Antes desta execução não havia branch protection nem rulesets. Foi então configurada e relida a proteção de `main`: os três jobs acima são required checks estritos, exige uma aprovação de PR e aprovação após o último push, rejeita force-push/deleção, exige resolução de conversas e aplica as regras a administradores. Não há outro colaborador direto com permissão de escrita listado, portanto a aprovação independente exigida ainda não está disponível no estado consultado. Não foi aberto PR de teste nem tentado merge. A proteção não cria um check de migration; sem evidência de backup/recuperação e da condição de migration pré-merge, a tarefa 3.2 continua aberta.
+
+**Render — sem configuração ou publicação:** não existe variável `FNR_026_RENDER_DEPLOY_GATE` ou `FNR_026_RENDER_SERVICE_ID`, não há secrets de repositório nem environments GitHub configurados para esse fluxo, e o processo local não contém token Render. A navegação somente de leitura ao dashboard redirecionou para login; assim, serviço, token, auto-deploy e estado de publicação no Render permanecem não verificados. O gate não foi liberado e nenhum deploy foi acionado. Não houve upgrade nem provisionamento; a cobrança/consumo efetivo do compute ativado automaticamente não é confirmável pelos metadados MCP.
+
+**Primeira publicação, monitoramento e rollback:** antes de expor o endpoint, concluir preflight/backup/recuperação e aplicar/verificar administrativamente qualquer migration compatível; configurar o serviço Docker vinculado ao repositório e `main`, com contexto raiz e `backend/Dockerfile`, segredos protegidos e `AllowedHosts` específico; desligar e confirmar o auto-deploy nativo antes da primeira publicação. Só então, satisfeitos os required checks, a aprovação e a condição de migration da tarefa 3.2, habilitar o gate externo e deixar o workflow solicitar o SHA exato. Acompanhar o job GitHub e o ID/SHA/estado terminal do deploy Render; `/health` comprova apenas liveness. Proteger o token Render como secret de escopo mínimo e não registrar valor, header ou payload. Para rollback, não disparar manualmente um SHA antigo: preparar um commit de reversão compatível com o schema presente, submetê-lo ao mesmo PR/revisão/checks exigidos e publicar somente o novo HEAD validado. O teste local agora cobre também o avanço de `main` durante um deploy já iniciado; a fila serial mantém a execução nova atrás do deploy ativo e o script registra a divergência. Isso valida a configuração/teste local, não uma execução concorrente real no GitHub/Render.
+
+**Validação local da tarefa 5.1 (29/11/2026):** `dotnet restore backend/Finora.slnx --locked-mode` terminou sem alterações de dependências; `dotnet build backend/Finora.slnx --no-restore --verbosity minimal` passou com 0 avisos/erros; a seleção backend sem PostgreSQL/RabbitMQ da CI passou 439/439, e `HostedDatabasePreflightTests` passou 8/8. `node --test .github/scripts/render-deploy.test.mjs` passou 16/16; `node --check .github/scripts/render-deploy.mjs` e Prettier dos arquivos focais passaram; `openspec validate fnr-026-api-hospedada --strict` passou. `git diff --check` não reportou erros de whitespace (somente avisos de conversão LF/CRLF); a checagem de links locais em PRD, TDD, Backlog, Ambiente e artefatos FNR-026 encontrou 264 destinos, sem ausências. A tentativa adicional de Prettier sobre o `AMBIENTE.md` inteiro apontou divergência já na tabela do início do documento; o arquivo não foi reformatado globalmente para preservar conteúdo fora do escopo. Esses resultados são locais e não substituem os checks remotos: o run GitHub `46230195709` pertence ao SHA base `f238ebd0126e471ab4ca8cf057801cbdb13c9d58`, não às alterações ainda não publicadas desta branch. Não foram executados os testes que requerem RabbitMQ, nem realizadas operações em Neon/Render.
+
+Não houve sincronização financeira real; ela não está autorizada pelo escopo operacional FNR-026 registrado. As tarefas 2.3/2.4, 3.2 e 4.1–4.4 permanecem abertas até que seus pré-requisitos tenham evidência real; nenhuma evidência local foi promovida a prova hospedada ou aceite de RabbitMQ/FNR-028.
+
+## FNR-026 — retomada da matriz de gates e revisão de migrations (29/11/2026)
+
+Esta retomada foi somente local e read-only nos serviços externos. Não houve acesso adicional ao Neon, leitura de valores secretos, configuração no Render/GitHub, alteração de proteção, migration, deploy, commit ou push. BACKLOG 0.119 e TDD 0.57 permanecem pendentes de revisão; o progresso OpenSpec continua 7/15.
+
+### Revisão do SQL da primeira implantação
+
+Foi gerado, sem conexão de rede e usando connection string sintética apenas no processo, o script EF Core de `0` até `20261128011938_AddInvestmentPortfolio`, fora do repositório. O processo restaurou a variável `ConnectionStrings__Finora` ao valor anterior. O script contém os nove registros de histórico da cadeia; `Fnr006PersistenceSmoke` é uma migration sem operações, mas não autoriza omitir a cadeia. A varredura do SQL `Up` não encontrou `DROP`, `DELETE`, `TRUNCATE` ou remoção de schema. A cadeia cria o schema/tabelas, constraints e índices, adiciona colunas de execução, copia identidades existentes de `FinancialConnection` e semeia as sete categorias de sistema. A migration de identidade pode falhar diante de colisão; a de categorias usa lock e interrompe em conflito, sem corrigir dados preexistentes. Nenhuma destas observações substitui aplicação nem prova remota.
+
+As operações `Down` de migrations antigas podem remover tabelas, colunas e dados; não usar `database update 0`, downgrade destrutivo ou `Down` como recuperação. Embora o destino Neon observado não tenha tabelas da aplicação nem `__EFMigrationsHistory`, a primeira implantação ainda precisa aplicar a cadeia aprovada completa: banco vazio não satisfaz nem dispensa migrations.
+
+Para recuperação proporcional à primeira implantação, o roteiro é produzir antes da migration um `pg_dump` lógico do estado vazio, guardar o arquivo fora do repositório em local privado e validar o catálogo com `pg_restore --list`. Isso confirma legibilidade do arquivo, não sua restauração. Em 29/11/2026, o titular autorizou no harness uma prova end-to-end que restaure o dump somente em PostgreSQL local isolado e descartável e confira schema/histórico; a autorização exclui escrita no Neon e qualquer restore/reset/PITR do provedor. A prova ainda não foi executada: falta a connection string Neon no ambiente protegido do processo administrativo. Se qualquer migration falhar, interromper, preservar o destino e inspecionar estado/histórico somente por leitura antes de decidir; não repetir às cegas, apagar schema, restaurar sobre o destino, usar reset ou PITR.
+
+### Conexão protegida e pool
+
+A chave `ConnectionStrings:Finora` existe no arquivo local de User Secrets; foi verificada somente a presença do nome, sem ler ou imprimir o valor. As variáveis `ConnectionStrings__Finora` nos escopos de processo/usuário/máquina não estão presentes. A chave local não foi validada como Neon e não é evidência de conexão remota. A lista de secrets, variables e environments do repositório GitHub está vazia; não há Render CLI nem token Render disponível ao processo, e o serviço/variáveis do Render não puderam ser consultados nesta sessão.
+
+Para a aplicação hospedada, o titular deve inserir a cadeia diretamente no dashboard Render: abrir o serviço Docker, **Environment → Add variable**, chave `ConnectionStrings__Finora`, valor obtido privadamente no Neon Console, e salvar como variável protegida; não usar `render.yaml`, argumentos, arquivo versionado, GitHub Actions como repositório do segredo de runtime ou chat. A URI `postgresql://` do Neon deve ser convertida ao formato de keywords Npgsql e exigir `SSL Mode=VerifyFull`; essa configuração ainda não existe em serviço acessível. Para o preflight administrativo antes do deploy, é necessária uma fonte protegida que injete a mesma variável no processo local de forma direta, sem histórico de shell; não reutilizar a configuração local existente sem confirmar privadamente que aponta ao destino exato.
+
+O Neon reportou `max_connections=901`. A configuração de autoscaling observada (`0,25–2 CU`) produz compute efetivo de 2 CU segundo a [fórmula oficial de limites por compute](https://neon.com/docs/reference/compatibility#parameter-settings-that-differ-by-compute-size); a documentação reserva sete conexões para o superusuário Neon. Portanto, 901 é o teto do servidor, não orçamento da aplicação nem autorização para abrir esse volume de sessões; 894 é apenas o teto teórico restante antes de outras sessões/operações.
+
+Dimensionamento inicial proposto para a topologia atual — uma instância do web service da API e nenhum worker/consumer — é `Maximum Pool Size=20` por processo, mais cinco conexões reservadas para operações administrativas/preflight, totalizando até 25 para uma instância. Se houver `N` instâncias, o teto passa a `20 × N + 5`; qualquer worker futuro exige orçamento próprio. Esse é um limite conservador, não uma medição de carga nem pool configurado. O Npgsql usa máximo padrão 100 quando não explicitado, acima do orçamento proposto; a connection string protegida deve declarar o limite e o preflight deve receber orçamento 20/reserva 5 e comparar também com o limite efetivo confirmado do plano/compute. O pooler permanece desligado e não foi presumida compatibilidade com ele. O handshake Npgsql/TLS ainda não ocorreu.
+
+### Matriz objetiva das tarefas restantes
+
+| Tarefa | Requisito da delta | Evidência confirmada | Evidência faltante / consequência |
+|---|---|---|---|
+| 2.3 | Destino hospedado protegido; schema administrado antes da publicação | Neon `production`/`neondb`, PostgreSQL 18.7, schema de aplicação e histórico EF ausentes; limite do servidor 901; branch acessada fica `ready` automaticamente | Connection string do destino em canal protegido utilizável pelo preflight, conexão Npgsql com `VerifyFull`, orçamento do pool confirmado e procedimento de recuperação suficiente. Sem isso, 2.3 e migrations ficam bloqueadas. |
+| 2.4 | Schema hospedado administrado antes da publicação dependente | Revisão estática do script `0 → AddInvestmentPortfolio`; cadeia completa é necessária mesmo em destino vazio | Backup obtido/validado do Neon, prova de recuperação aceita, script/diff revisto no gate aplicável, aplicação explícita e confirmação do histórico no destino. Não foi feita escrita. |
+| 3.2 | Publicação vinculada à revisão validada | `main` protegido: checks obrigatórios `backend-no-postgres`, `backend-postgres`, `frontend`; uma aprovação, aprovação após último push, descarte de review obsoleto, resolução de conversas e aplicação a administradores; sem force-push/deleção. Rulesets aplicáveis: zero. | Um reviewer independente autorizado com escrita e evidência de migration pré-merge. A proteção não tem check de migration; o gate `FNR_026_RENDER_DEPLOY_GATE` permanece ausente/desligado. |
+| 4.1 | Destino hospedado protegido | Código local prevê Docker, `/health`, `AllowedHosts` e segredos externos; Render Free foi considerado sem upgrade | Serviço/host ainda não acessíveis para conferir Dockerfile, auto-deploy off, HTTPS, `AllowedHosts`, connection string `VerifyFull`, JWT estável e variáveis; sem schema/segredos não expor endpoint. |
+| 4.2 | Diagnóstico e acesso hospedados verificáveis | Nenhuma prova hospedada existente | Serviço e schema compatível, titular de ensaio autorizado e respostas/tempos reais para health, login, leitura protegida, 401 anônimo, persistência/reentrada após suspensão. |
+| 4.3 | Diagnóstico e acesso hospedados verificáveis — falha/recuperação | Nenhum teste em Render/Neon | Falha e retorno do banco observados em ambiente hospedado, sem sucesso falso e sem recriar dados/sessões. |
+| 4.4 | Limite explícito do transporte de sincronização | Sem configuração `Messaging:RabbitMq:*`, a API falha fechada e não registra consumer/aceitação de SyncRun | Não há destino aprovado para RabbitMQ durável nem consumer continuamente executável. Render Free suspende web services após 15 minutos sem tráfego, usa filesystem efêmero e não oferece persistent disk ou background worker gratuito; RabbitMQ requer filas/mensagens duráveis e armazenamento estável ([Render Free](https://render.com/docs/free), [workers](https://render.com/docs/background-workers), [RabbitMQ](https://www.rabbitmq.com/docs/reliability)). Não substituir broker nem declarar sync hospedada. |
+| 5.2 | Publicação vinculada à revisão validada; diagnóstico hospedado | CI remoto mais recente observado: run `46230195709`, três jobs `success` no SHA base `f238ebd0126e471ab4ca8cf057801cbdb13c9d58` de `main` | Esse resultado não é da branch local. A feature não existe em `origin` (consulta `ls-remote` sem resultado); faltam, na ordem, gates, autorização futura de commit/push/PR, checks do SHA da branch/`main`, deploy e prova ativa. Nada foi enviado ou publicado. |
+
+### Revalidação read-only de GitHub e Render
+
+As leituras GitHub confirmaram `main` no SHA `f238ebd0126e471ab4ca8cf057801cbdb13c9d58`, protegido com os três checks exatos, aprovação independente obrigatória após o último push, stale review descartada, resolução de conversas e sem exceção para administradores; force-push e deleção estão desabilitados. Há somente um colaborador direto com permissão de escrita — o titular autenticado —, portanto o review independente não pode ser satisfeito no estado atual. Nenhuma configuração foi alterada. As consultas de checks são da revisão base de `main`; como a branch FNR-026 é local e não foi enviada, ela ainda não tem checks remotos.
+
+No repositório não há secrets, variables ou environments configurados para o deploy FNR-026. O token Render e ID do serviço não estão disponíveis em nenhum escopo de ambiente consultado, `render` CLI está ausente e não foi possível consultar um serviço Render; o dashboard continua exigindo autenticação. Manter o gate fechado. Depois que um serviço existir, o token mínimo para deploy deve ser guardado como secret de Actions `FNR_026_RENDER_API_TOKEN`, o ID como variable `FNR_026_RENDER_SERVICE_ID`; não criar/habilitar `FNR_026_RENDER_DEPLOY_GATE=verified` antes de 2.3, 2.4 e 3.2. A autorização do titular para a prova isolada de restauração não disponibiliza a credencial; o processo do preflight segue sem `ConnectionStrings__Finora`.
+
+**Intervenção mínima de revisão:** o titular escolhe uma pessoa independente e confiável e concede a ela somente `Write` (ou acesso equivalente por team) no repositório; então solicita aprovação no PR após o último push. Não alterar a regra de uma aprovação, não usar o autor, convidar automaticamente, remover proteção ou usar bypass. A configuração atual exige que a aprovação continue válida para o último head.
