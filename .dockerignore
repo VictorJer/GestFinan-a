@@ -1,0 +1,41 @@
+# O contexto começa fechado para não enviar Git, frontend, documentação, dados ou segredos locais.
+**
+
+# Reabre somente o pin do SDK e os projetos usados para compilar a API.
+!global.json
+!backend/
+backend/*
+!backend/Directory.Build.props
+!backend/Finora.Api/
+!backend/Finora.Api/**
+!backend/Finora.Application/
+!backend/Finora.Application/**
+!backend/Finora.Domain/
+!backend/Finora.Domain/**
+!backend/Finora.Infrastructure/
+!backend/Finora.Infrastructure/**
+
+# Impede que configurações privadas ou artefatos locais reentrem pelas pastas permitidas.
+**/.env*
+**/bin
+**/obj
+**/TestResults
+**/launchSettings.json
+**/appsettings.Development.json
+**/secrets.json
+**/*.user
+**/*.suo
+**/*.json
+!global.json
+!backend/Finora.Api/appsettings.json
+!backend/Finora.Api/packages.lock.json
+!backend/Finora.Application/packages.lock.json
+!backend/Finora.Domain/packages.lock.json
+!backend/Finora.Infrastructure/packages.lock.json
+**/*.db
+**/*.sqlite*
+**/*.dump
+**/*.bak
+**/*.csv
+**/*.parquet
+**/*.jsonl
