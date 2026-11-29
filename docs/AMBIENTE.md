@@ -1847,3 +1847,141 @@ Essas são provas locais: os testes HTTP usam hosts/fixtures sintéticos e não 
 **Encerramento OpenSpec posterior ao aceite (28/11/2026):** o titular autorizou especificamente commits, arquivo e PR, e escolheu sincronizar ambas as deltas antes do arquivo. A nova spec principal `transaction-export` recebeu três requisitos e a spec `web-card-movement-list` recebeu o requisito de download com cinco cenários; os requisitos anteriores foram preservados. `openspec validate --specs --strict` passou **27/27**, a validação estrita da mudança passou e a comparação das deltas com as specs principais confirmou o conteúdo. A mudança com 10/10 tarefas foi movida para `openspec/changes/archive/2026-11-28-fnr-031-exportacao-csv`. Esta atualização documental não representa nova execução dos testes de aplicação, merge Git ou publicação; commits e PR são conferidos separadamente após sua criação.
 
 **Encaminhamento pelo PR:** o subagente committer criou três commits locais coesos, de backend/testes (`0d8763f`), frontend/testes (`fd12b48`) e documentação/specs/arquivo (`b872720`), conferidos pelo agente principal antes do envio da branch `feature/fnr-031-exportacao-csv`. O [PR #55](https://github.com/VictorJer/GestFinan-a/pull/55) foi aberto contra `main`, não é draft e permanece `OPEN`. Na consulta do primeiro head `b872720`, `backend-no-postgres`, `backend-postgres` e `frontend` estavam `IN_PROGRESS`; `reviews: []` e sem decisão de review reportada. Esta atualização altera o head do PR quando enviada: resultados posteriores devem ser conferidos para o novo commit. Não houve merge, deploy ou repetição dos testes locais nesta etapa.
+
+## FNR-025 — imagem Linux da API — validação local do grupo 2 (28/11/2026)
+
+### SDK, imagens-base e referências
+
+O `global.json` continua fixando SDK **10.0.402**, `rollForward=disable` e sem prerelease; `backend/Directory.Build.props` mantém `net10.0`. `dotnet --info` no host e `dotnet --version` dentro da imagem SDK retornaram `10.0.402`. A imagem ASP.NET 10.0.13 contém `Microsoft.AspNetCore.App` e `Microsoft.NETCore.App` 10.0.13; é a mesma versão de runtime embarcada na imagem SDK 10.0.402 e disponível no host local.
+
+As referências oficiais foram conferidas com `docker buildx imagetools inspect` e obtidas do [catálogo Microsoft Artifact Registry](https://mcr.microsoft.com/) e da documentação de [.NET container images](https://learn.microsoft.com/dotnet/core/docker/container-images). Os manifestos multi-arquitetura consultados incluem Linux `amd64`, `arm/v7` e `arm64`; o Docker Engine usado nesta execução é `linux/amd64`.
+
+| Estágio | Referência imutável usada no Dockerfile | Manifesto Linux/amd64 observado |
+|---|---|---|
+| Build | `mcr.microsoft.com/dotnet/sdk:10.0.402@sha256:747cbade5bfd918a175ac32f8f1d931edec2c7d0d5397a3de72eaef1ac1f66d2` | `sha256:8dd1a57fe6b7b8b1b357635db67e272c2f9e9d76d1dd0a32711c4c33c57d7b43` |
+| Runtime ASP.NET Core | `mcr.microsoft.com/dotnet/aspnet:10.0.13@sha256:8af87eba5e7cdafb1514d7388be287365da97c132509e84dfe252ffd552398ca` | `sha256:f879b8a9cb3f6694b8b0c9fa530eb0c39d8920db09c05a7edbd6c4c6c104ae1b` |
+
+O pin usa o digest do índice multi-arquitetura; o manifesto acima documenta a variante efetivamente selecionada pelo Engine local. O runtime confirma `dotnet --list-runtimes` em 10.0.13 e `dotnet --list-sdks` vazio. A documentação oficial também descreve o usuário Linux `app` e `ASPNETCORE_HTTP_PORTS` para a porta configurável; nenhuma versão da baseline foi alterada.
+
+### Contexto, restore bloqueado e publicação
+
+`backend/Dockerfile` tem estágios SDK/runtime separados: verifica `dotnet --version` dentro do build, restaura a API com `--locked-mode`, publica `Release` sem novo restore/segredos e copia ao runtime somente `/app/publish`. `.dockerignore` fecha o contexto por padrão e reabre os arquivos do `global.json`, `backend/Directory.Build.props` e dos quatro projetos necessários (API, Application, Domain e Infrastructure), excluindo testes/solução, `.env*`, `bin/obj`, `TestResults`, `launchSettings.json`, documentação, frontend e dados locais.
+
+A primeira auditoria do contexto detectou que a reabertura ampla de `backend/` também enviava fontes de `backend/tests` e `Finora.slnx` ao daemon. O Dockerfile não os copiava para a imagem, e a verificação não encontrou `.env*` nem arquivos de dados; ainda assim, a regra foi restringida antes da validação final. O contexto final passou por auditoria BuildKit somente leitura: **203 arquivos**, correspondentes a fontes C#, projetos/locks, `appsettings.json`, `Directory.Build.props` e `global.json`; sem testes, solução, `.env*`, arquivos de dados financeiros reconhecidos ou artefatos locais. Não foi feito prune global do cache compartilhado do Docker.
+
+Build final executado da raiz:
+
+```powershell
+# Constrói somente uma tag local com as imagens-base já fixadas por digest.
+docker build --pull=false --no-cache --progress plain --file backend/Dockerfile --tag finora-api:fnr-025-local-20261128 .
+```
+
+Resultado: contexto transferido de **19,64 kB**; verificação interna do SDK passou; restore bloqueado dos quatro projetos passou; publicação Release passou sem segredos. Imagem local `finora-api:fnr-025-local-20261128`, `linux/amd64`, digest local `sha256:7b92ecd6aebc186a96fbd76f200f434ce1e290d017133238b4ad6037f56acc7d`. A inspeção do filesystem publicado em `/app` não encontrou `.env*`, configuração Development, `bin/obj/TestResults` ou arquivos locais/financeiros nos padrões verificados. A imagem não foi enviada a registry.
+
+### Contrato HTTP e operação local
+
+A imagem inicia em `Production`, porta interna padrão **8080**, com override por `ASPNETCORE_HTTP_PORTS`. `USER app` executou com UID/GID **1654**; o processo principal observado foi diretamente `dotnet Finora.Api.dll`, sem wrapper, mount ou volume. Em `127.0.0.1:18080 → 8080`, `GET /health` anônimo retornou HTTP 200 e corpo exato `{"status":"ok"}`. `/openapi/v1.json`, `/swagger` e `/swagger/index.html` retornaram 404 com corpo vazio. Com `ASPNETCORE_HTTP_PORTS=18080` e mapeamento `127.0.0.1:18081 → 18080`, o health voltou a responder 200 com o mesmo corpo. Ambos os containers foram encerrados por `docker stop`; `--rm` removeu somente os containers criados e as portas de teste foram liberadas.
+
+Com uma tag local própria e portas loopback livres, o roteiro reproduzível é:
+
+```powershell
+# Constrói a imagem local sem enviar a tag a um registry.
+docker build --file backend/Dockerfile --tag finora-api:local .
+
+# Inicia apenas o processo HTTP local, sem arquivo de ambiente, segredo ou volume.
+docker run --detach --rm --name finora-api-local --publish 127.0.0.1:18080:8080 finora-api:local
+
+# Confere liveness anônima; HTTP 200 não comprova banco, autenticação ou provedor.
+$health = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:18080/health'
+if ($health.StatusCode -ne 200 -or $health.Content -cne '{"status":"ok"}') { throw 'Resposta de health fora do contrato.' }
+
+# Encerra somente o container iniciado acima; --rm remove seu container ao parar.
+docker stop --timeout 10 finora-api-local
+```
+
+Para substituir a porta interna, publique uma porta loopback livre e sobrescreva somente o valor HTTP:
+
+```powershell
+# Escuta internamente em 18080 e publica somente em loopback do host.
+docker run --detach --rm --name finora-api-local-alt --publish 127.0.0.1:18081:18080 --env ASPNETCORE_HTTP_PORTS=18080 finora-api:local
+
+# Confere o mesmo endpoint sem token; o host usa a porta 18081.
+$health = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:18081/health'
+if ($health.StatusCode -ne 200 -or $health.Content -cne '{"status":"ok"}') { throw 'Resposta de health fora do contrato.' }
+
+# Encerra somente o container de teste com porta alternativa.
+docker stop --timeout 10 finora-api-local-alt
+```
+
+O health permanece apenas liveness, não readiness de banco/broker/provedor. No ensaio do grupo 2 não foram fornecidas configurações externas nem chamadas rotas protegidas; a validação posterior dessas condições está registrada na tarefa 3.1 abaixo. Os ensaios são locais, não checks GitHub; não houve serviço financeiro externo, alteração de contrato HTTP, commit, PR, publicação ou deploy.
+
+### Tarefa 3.1 — fail-closed, persistência e sessão no contêiner (29/11/2026)
+
+Sem `ConnectionStrings__Finora` e sem configuração JWT, a imagem em `Production` manteve `GET /health` anônimo em **200** com corpo exato `{"status":"ok"}`; `POST /api/auth/login` e `GET /api/investments` sem sessão retornaram **503**, sem conceder acesso. O processo executou como `app`, sem mounts; o container de verificação foi removido ao final.
+
+Para a prova persistente, foi criado PostgreSQL 18 novo em rede Docker dedicada, com o database `finora_integration_test`, publicação somente em loopback para as ferramentas locais e `/var/lib/postgresql` em tmpfs de 512 MiB; `docker inspect` confirmou `HostConfig.Tmpfs` e nenhum volume/mount. O teste focal `PostgreSqlLoginTests.ExactPasswordAndNormalizedEmailProduceDistinctCommittedSessions` passou **1/1** e provisionou somente a conta sintética. As migrations foram aplicadas explicitamente a esse banco descartável antes de iniciar HTTP; `dotnet ef migrations list` retornou a mesma lista antes e depois do startup da API.
+
+Com `ConnectionStrings__Finora`, issuer, audience e chave temporária sintéticos fornecidos somente no ambiente de runtime, o container autenticou a conta, persistiu uma posição manual sintética e emitiu uma sessão. O container da API foi removido e recriado sem volume, com a mesma configuração e o mesmo PostgreSQL: o token emitido anteriormente continuou autorizado (**GET /api/investments = 200**) e a posição sintética permaneceu presente com os valores gravados. A chave de teste foi gerada por CSPRNG com 64 bytes; nenhum valor de chave, senha ou token foi registrado nesta documentação.
+
+A rede, o PostgreSQL e os containers desta prova foram removidos e as portas locais liberadas; os containers preexistentes não foram usados nem alterados. Não houve broker, Pluggy, serviço remoto, segredo real, migration no startup ou alteração de contrato HTTP. Esta é evidência local sintética, não check GitHub nem prova de publicação.
+
+### Tarefa 3.2 — configurações externas, rotação JWT e Data Protection
+
+| Uso | Variáveis externas | Regra operacional |
+|---|---|---|
+| Banco e sessões HTTP | `ConnectionStrings__Finora` | Apontar ao PostgreSQL persistente autorizado; a API não cria database fictício nem migra o schema no startup. |
+| Assinatura e validação de sessão | `Authentication__Jwt__Issuer`, `Authentication__Jwt__Audience`, `Authentication__Jwt__SigningKeyBase64` | Fornecer issuer, audience e chave estáveis por ambiente; a chave codifica pelo menos 32 bytes gerados por CSPRNG. |
+| Transporte de sincronização, somente quando autorizado | `Messaging__RabbitMq__HostAddress`, `Messaging__RabbitMq__Username`, `Messaging__RabbitMq__Password`, `Messaging__RabbitMq__UseTls` | Informar o endereço sem credenciais embutidas e valores externos completos; não há host, usuário, senha ou TLS padrão. |
+| Leitura/integração Pluggy, somente quando autorizada | `Pluggy__ClientId`, `Pluggy__ClientSecret`, `Pluggy__ItemId`; `Pluggy__AccountId` quando exigido pela operação | Manter identidade e credenciais fora da imagem e do log; não é necessária para health ou login. |
+
+O `__` representa `:` da configuração .NET. Somente `ASPNETCORE_ENVIRONMENT=Production` e `ASPNETCORE_HTTP_PORTS=8080` são defaults operacionais da imagem; não colocar os valores da tabela em `ARG`, `ENV`, build context, arquivos versionados ou camadas da imagem. Em execução real, injetar configurações sensíveis por secret store/fontes protegidas do ambiente e impedir que valores sejam registrados em terminal, logs ou histórico de comandos.
+
+Gerar `SigningKeyBase64` com pelo menos 32 bytes criptograficamente aleatórios e codificá-los em Base64; não derivar senha/string humana, não inventar chave no startup e não reutilizar o mesmo segredo entre ambientes. Guardar a chave no armazenamento protegido, preservando a mesma chave, issuer, audience e banco nas recriações sem rotação. A troca exige provisionar uma nova chave e reiniciar coordenadamente todas as instâncias: não existe janela de aceitação da chave anterior; tokens previamente emitidos deixam de validar e o titular precisa autenticar novamente. Não colocar a chave nova ou antiga em exemplos, commits, logs ou no histórico do shell.
+
+O ensaio sintético confirmou os dois ciclos sem divulgar valores: ao substituir a API mantendo banco e chave, o token anterior continuou válido e leu a posição persistida; ao substituir a chave, a chamada com o token anterior retornou **401**, `/health` continuou em **200**, e novo login com a chave atual permitiu ler os mesmos dados persistidos. As chaves temporárias foram geradas por CSPRNG com 64 bytes e descartadas ao final; nenhum segredo real foi rotacionado.
+
+O comando administrativo `user-reset-password` usa `EphemeralDataProtectionProvider` em memória durante aquele processo. O token de reset precisa ser gerado e consumido na mesma execução administrativa; não há key ring persistente nem token que precise sobreviver a reinício. Não criar volume de Data Protection para esse fluxo nem expor endpoint HTTP de reset.
+
+Revisão de privacidade desta atualização: a seção registra somente nomes de variáveis, políticas e resultados sanitizados; nenhum valor de connection string, chave JWT, senha, token, identificador financeiro ou credencial Pluggy/RabbitMQ foi incluído. A operação hospedada e a configuração de serviços externos continuam fora do escopo desta mudança.
+
+### FNR-025 — grupo 4: integração local e retomada de SyncRun (29/11/2026)
+
+O inventário inicial encontrou serviços locais preexistentes ativos, incluindo PostgreSQL de FNR-031 na porta `55463` e dependências dos projetos de desenvolvimento/MQ-P01. Nenhum deles foi iniciado, consultado por dentro, alterado ou removido. O ensaio usou exclusivamente recursos novos `fnr025-g4-*`: PostgreSQL 18 no database allowlisted `finora_integration_test`, RabbitMQ no digest já autorizado para este ensaio `sha256:2df9f514f59d7c16f142e8320bbeb61f278fde1430fbad3a7a4f4b0b677f2dc6`, rede dedicada, credenciais sintéticas geradas em memória e vhost de teste `finora-mq-p01`. As portas `55464`, `55672` (Management) e `55673` (AMQP) foram publicadas somente em `127.0.0.1`; PostgreSQL e RabbitMQ usaram tmpfs de 512 MiB e nenhum volume Docker.
+
+A primeira tentativa de GET ao Management local não recebeu resposta HTTP. A verificação posterior confirmou a porta publicada, os listeners HTTP/AMQP e um GET sem autenticação em HTTP 401; com autenticação sintética, o endpoint de filas respondeu HTTP 200. A causa da primeira falha não foi determinada. O vhost recém-criado e, antes da repetição, as filas já declaradas pelo ensaio anterior tinham zero mensagens prontas, zero não reconhecidas e zero consumidores; no PostgreSQL não havia execução não terminal, mensagem/estado de outbox ou lease vigente.
+
+A primeira execução de `PostgreSqlRabbitMqSyncRunIntegrationTests` falhou em aproximadamente 55 s porque uma intenção distinta recebeu HTTP 429 antes de completar o cenário: a política de integração mantém intervalo mínimo padrão de cinco minutos por conexão. Essa falha não foi contabilizada como aprovação. A repetição forneceu `ConnectionUpdatePolicy__MinimumRequestInterval=00:00:00.001` somente ao processo de teste, sem alterar código, configuração versionada ou política de produção, para permitir as intenções sintéticas sucessivas da mesma rodada.
+
+Com o leitor financeiro substituído pelo leitor sintético do teste, sem chamadas à Pluggy ou a outros serviços externos, a repetição do comando focal abaixo passou **1/1**, sem falhas ou ignorados, em **1m29s**:
+
+```powershell
+dotnet test backend/tests/Finora.Api.Tests/Finora.Api.Tests.csproj --no-build --no-restore --filter 'FullyQualifiedName~PostgreSqlRabbitMqSyncRunIntegrationTests' --verbosity minimal --output normal --minimum-expected-tests 1 --zero-tests-policy strict
+```
+
+O teste usou PostgreSQL e RabbitMQ reais descartáveis para a aceitação idempotente, concorrência, lease/renovação, cancelamento sintético durante a leitura, entrega não reconhecida, encerramento e reinício do host, retomada da mesma execução, retry/backoff, `Retry-After`, fencing do timeout e reconhecimento de duplicata. Na retomada, o mesmo identificador de `SyncRun` terminou `Succeeded` na segunda tentativa; o teste confirmou uma única execução para a intenção. O estado final observado foi: **2 filas**, 0 mensagens prontas, 0 não reconhecidas, 0 consumidores, 0 execuções `Pending`/`Running`, 0 `OutboxMessage`, 0 `OutboxState` e 0 leases vigentes. Nenhuma fila foi purgada.
+
+**Limite obrigatório da evidência:** o teste inicia e encerra instâncias de `WebApplicationFactory` no processo do runner (`Development`); não executa a imagem da API nem envia SIGTERM/`docker stop` à API durante uma SyncRun. Portanto, a retomada no mesmo PostgreSQL/broker satisfaz a evidência de reinício/recuperação do host para a tarefa 4.2, mas não comprova o sinal de encerramento do contêiner exigido em 4.1. `DisposeAsync()` e cancelamento do leitor sintético não são equivalentes ao sinal Docker. Naquele ponto, a tarefa 4.1 permanecia aberta; a prova separada com a imagem está registrada abaixo. Não houve aceite do risco da imagem RabbitMQ para produção nem encerramento dos gates MQ-P01–04.
+
+Após as leituras finais acima, somente os containers e a rede `fnr025-g4-*` foram removidos; as portas do ensaio foram liberadas. Os serviços preexistentes permaneceram fora do escopo. Esta prova é local, não é check GitHub e não demonstra operação hospedada, Pluggy real, migration em destino ou publicação.
+
+### Tarefa 4.1 — encerramento da imagem e recuperação pós-reinício (29/11/2026)
+
+Para esta prova separada foram usadas duas pilhas novas, `fnr025-g4-shutdown-20261129-01-*` e `-02-*`, cada uma com PostgreSQL 18, RabbitMQ real descartável e stub HTTPS sintético, em rede Docker dedicada `internal=true`, sem volumes/mounts. A API foi executada da imagem local `linux/amd64` já registrada acima; o RabbitMQ usou o digest autorizado somente para este ensaio local, `sha256:2df9f514f59d7c16f142e8320bbeb61f278fde1430fbad3a7a4f4b0b677f2dc6`. A pilha válida `-02` não publicou portas. Nenhum serviço, volume, fila ou credencial preexistente foi reutilizado. Esse uso não aceita o risco da imagem RabbitMQ em produção nem resolve MQ-P01–04.
+
+A primeira execução na pilha `-01` terminou com retry `PROVIDER_TIMEOUT` e foi descartada como evidência do sinal; a execução permaneceu `Pending`. Antes da limpeza, a API foi reiniciada nessa mesma pilha para honrar a obrigação sintética existente: a mesma `SyncRun` chegou a `Succeeded` na tentativa 2, com uma transação sintética, zero outbox e fila sem mensagens prontas ou não reconhecidas. Esse resultado serviu somente para eliminar a obrigação pendente da pilha descartada, não para comprovar encerramento durante uma chamada ativa.
+
+Na pilha válida `-02`, o login sintético respondeu HTTP 200 e a intenção HTTP 202. A consulta PostgreSQL confirmou a mesma `SyncRun` em `Running`, tentativa 1, enquanto o stub registrava uma requisição de transações ativa e suspensa. O sinal foi enviado 124 ms após essa confirmação. `docker stop --timeout 45` terminou com código 0; `docker inspect` não indicou OOM. O stub observou o cancelamento e não houve resposta financeira persistida. Após o sinal, PostgreSQL manteve exatamente uma `SyncRun` em `Pending`, tentativa 1, `PROVIDER_TIMEOUT`, sem `FinishedAtUtc`, com `NextAttemptAtUtc` persistido; a lease estava expirada com fencing 1 e `ExecutionMessageEnqueuedAtUtc` estava limpo. Havia zero `OutboxMessage`, zero `OutboxState`, zero transações financeiras e zero mensagens prontas/não reconhecidas/consumidores na fila.
+
+A mesma imagem foi reiniciada sobre o mesmo PostgreSQL e RabbitMQ. A mesma execução terminou `Succeeded` na tentativa 2 de 3, com fencing 2, `PersistedCount=1`, sem código de falha, prazo de retry, marcador de mensagem, outbox ou obrigação não terminal. O banco continha exatamente uma `SyncRun` e uma transação financeira sintética; os contadores do stub confirmaram duas chamadas de autenticação/item/conta/transações no total, uma requisição de transação cancelada e nenhuma ainda ativa. Enquanto a API estava novamente ativa, a fila tinha 0 mensagens prontas, 0 não reconhecidas e 1 consumidor; após o encerramento gracioso da API (código 0, sem OOM), ficou em 0/0/0.
+
+Após confirmar ambas as execuções em estado terminal, outbox vazia e filas sem mensagens pendentes, foram removidos somente os oito containers de teste com esses prefixos, as duas redes dedicadas e as duas tags de imagem do stub criadas para o ensaio. Os containers não tinham mounts; nenhum volume foi removido. A imagem da API e as imagens-base compartilhadas de PostgreSQL/RabbitMQ foram preservadas. Os serviços preexistentes permaneceram intocados. Esta é evidência local de encerramento/recuperação da imagem, não check GitHub nem prova de Pluggy real, hospedagem, migration em destino, aceite de risco MQ ou publicação.
+
+### Tarefa 5.1 — validação local integrada (29/11/2026)
+
+O restore bloqueado `dotnet restore backend/Finora.slnx --locked-mode` passou; todos os projetos já estavam atualizados para restauração. `dotnet build backend/Finora.slnx --no-restore --verbosity minimal` compilou os cinco projetos, com **0 avisos e 0 erros**. A seleção backend sem PostgreSQL/RabbitMQ passou **431/431**, sem falhas ou ignorados, com filtro estrito não vazio:
+
+`dotnet test --solution backend/Finora.slnx --no-build --no-restore --filter 'FullyQualifiedName!~PostgreSql&FullyQualifiedName!~MqP01CompatibilityTests&FullyQualifiedName!~OwnershipProbeTests&FullyQualifiedName!~ProblemDetailsContractTests' --output normal --minimum-expected-tests 1 --zero-tests-policy strict`
+
+As classes que exigem PostgreSQL/RabbitMQ não foram repetidas nesta seleção; suas evidências com dependências descartáveis permanecem separadas nas tarefas 3.1, 4.1 e 4.2 acima. `openspec validate fnr-025-imagem-operacao-api --strict` passou; `git diff --check` não encontrou erro de whitespace e emitiu somente avisos informativos de conversão LF/CRLF para `docs/AMBIENTE.md`, `docs/BACKLOG.md` e `docs/TDD.md`. Os alvos Markdown locais nas linhas adicionadas dos documentos e nos artefatos da mudança OpenSpec foram resolvidos; URLs externas não foram consultadas.
+
+A revisão do diff e da composição confirmou que não houve alteração em fontes C#, contratos HTTP, arquivos de migration ou workflow de deploy; o único arquivo novo sob `backend/` é o Dockerfile. A busca por `Database.Migrate`, `MigrateAsync`, `EnsureCreated` e `EnsureDeleted` em `backend/Finora.Api` não encontrou chamadas, e o entry point não executa migration no startup. A evidência específica da tarefa 3.1 já havia confirmado lista de migrations igual antes/depois de iniciar a imagem com migrations previamente aplicadas de forma explícita. Nenhum serviço externo, migration, deploy, publicação ou check GitHub foi executado nesta validação. Os resultados são locais e a mudança aguarda revisão/aceite humano.
