@@ -24,6 +24,10 @@
 
 - [x] 3.1 Implementar workflow de publicação separado do `ci.yml` para push de `main` concluído: verificar evento, SHA/HEAD, sucesso estrito dos três jobs e credencial mínima, serializar deploy de SHA exato no Render com auto-deploy nativo desativado; testar com respostas simuladas sucesso/falha/ausência/ignored/neutral/SHA obsoleto e não disparar deploy em casos negativos, documentando permissões e modo de teste.
 - [ ] 3.2 Verificar o gate real de PR/revisão, required checks e condição de migration pré-merge; configurar proteção autorizada ou bloqueio equivalente verificável antes de habilitar publicação automática, comprovando cenário de check/revisão/migration pendente sem integração/deploy e registrando as limitações (sem chamar ausência de checks de sucesso).
+
+**Revisão de política (30/11/2026; 3.2 continua aberta):** o titular decidiu permitir PR de autor único removendo a exigência GitHub de uma aprovação e a aprovação do último push, sem retirar PR obrigatório, três checks estritos nem proteção de administradores. Conferir a configuração remota após a operação. Como essa mudança retira o review formal exigido originalmente, registrar a ausência como risco e definir/aprovar um bloqueio humano de revisão/migration equivalente antes de habilitar deploy FNR-026; não marcar 3.2 concluída nem inferir aceite/merge do PR #57.
+
+**Verificação da configuração:** a consulta remota confirmou `required_approving_review_count=0`, `require_last_push_approval=false`, PR obrigatório, três checks `strict=true`, resolução de conversas obrigatória e `enforce_admins=true`. No head `fed3f35`, o PR #57 segue aberto, com três checks `SUCCESS` e `mergeStateStatus=CLEAN`; não houve merge, review formal ou deploy. A tarefa 3.2 e as dependências Neon/Render permanecem abertas.
 - [x] 3.3 Documentar no guia a única origem de deploy, desativação do auto-deploy nativo, procedimento para primeira publicação e rollback para revisão compatível, monitoramento de deploy e proteção do token; conferir por revisão de configuração e teste de concorrência que execução atrasada não sobrescreve revisão mais nova.
 
 ## 4. Hospedagem protegida e verificação do serviço
