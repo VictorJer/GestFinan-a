@@ -1,27 +1,38 @@
 # Tasks
 
-**Aprovação do planejamento (29/11/2026):** o titular aprovou explicitamente no harness a revisão TDD 0.58, BACKLOG 0.120 e os quatro artefatos desta mudança como gate de planejamento pré-código FNR-040. A aprovação não autoriza implementação, provisionamento, cobrança, acesso a secrets, migration, deploy ou operações Git.
+**Aprovação histórica (29/11/2026):** o titular aprovou explicitamente no harness o TDD 0.58, o BACKLOG 0.120 e a versão inicial dos quatro artefatos desta mudança como gate de planejamento pré-código FNR-040. Essa aprovação histórica não é transferida automaticamente para revisões posteriores.
+
+**Aprovação vigente (29/11/2026):** o titular aprovou explicitamente no harness as revisões de spec, design e tasks como gate de planejamento pré-código FNR-040. A aprovação não autoriza implementação, provisionamento, cobrança, acesso a secrets, migration, deploy, operações Neon ou operações Git. FNR-026 permanece em 7/15, sem alteração nesta mudança.
+
+**Revisão de direção (30/11/2026):** o titular aprovou no harness a postura conservadora de não presumir retenção CloudAMQP após 28 dias e o desenho de recovery da mesma SyncRun como direção de planejamento. A aprovação não confirma a política do fornecedor, não fecha a tarefa 1.3, não define intervalo/orçamento numéricos e não autoriza implementação.
 
 ## 1. Planejamento e compatibilidade — sem operações externas
 
-- [ ] 1.1 Vincular FNR-040 a FNR-013/014/026/028, DT-50–53/61–62 e RF/RNF existentes; preservar FNR-026 em 7/15.
-- [ ] 1.2 Conferir documentação atual de Render, CloudAMQP, Neon e MassTransit, registrar versões/quotas com fontes oficiais e obter esclarecimento documental sobre fila não vazia após 28 dias e persistência; sem provisionar broker.
-- [ ] 1.3 Fechar o desenho para recuperação de mensagem confirmada e posteriormente removida; se não houver solução limitada e segura, manter sync fora de serviço.
+- [x] 1.1 Vincular FNR-040 a FNR-013/014/026/028, DT-50–53/61–62 e RF/RNF existentes; verificar referências em proposal/design/Backlog e confirmar que FNR-026 continua em 7/15.
+- [x] 1.2 Conferir documentação oficial de Render, CloudAMQP, Neon, RabbitMQ e MassTransit; registrar datas, quotas, limites e lacunas com links verificáveis, distinguindo fatos publicados de compatibilidade e operação ainda não comprovadas.
+- [ ] 1.3 Obter esclarecimento oficial verificável sobre o limite CloudAMQP de 28 dias para filas não vazias e mensagens persistentes; registrar a resposta e sua fonte. Sem resposta inequívoca, manter o gate de retenção aberto e a aceitação hospedada indisponível.
+- [x] 1.4 Especificar e revisar a reconciliação limitada a partir de PostgreSQL/outbox para a mesma SyncRun, incluindo ausência de lease/outbox pendente, orçamento de recovery separado das tentativas financeiras e estado observável ao esgotar; verificar cenários na spec e coerência no design. Intervalo e limite numéricos continuam gate explícito antes da habilitação.
 
 ## 2. Implementação local após aprovação própria
 
-- [ ] 2.1 Configurar explicitamente transporte TLS, publisher confirms e fila classic durável/persistente compatível; validar versão e permissões antes de habilitar aceitação.
-- [ ] 2.2 Ajustar a reconciliação persistente para recuperar obrigação ausente sem criar SyncRun paralela, preservando outbox, idempotência, lease, fencing e limites de tentativas.
-- [ ] 2.3 Testar falhas de topologia/configuração fechadas: configuração ausente/incompatível mantém sync indisponível e não expõe segredo.
-- [ ] 2.4 Provar localmente outbox pendente, confirmação seguida de queda, interrupção durante consumo, lease expirada, redelivery, duplicata e commit antes de ack.
+**Evidência local (30/11/2026; não encerra tarefas):** smoke descartável com RabbitMQ `4.4.1-management@sha256:bb7063462df99b69afdc435746c053e036816ca5a53937f8f2e095d3e0be9951` em `linux/amd64` e PostgreSQL 18 passou em `tmpfs`, saúde/prontidão e binds loopback. A classe sintética existente `PostgreSqlRabbitMqSyncRunIntegrationTests` falhou (`expected: Accepted`, `actual: TooManyRequests`); o projeto temporário foi removido, sem TRX. A inspeção aponta como causa provável o intervalo padrão de cinco minutos entre intenções distintas, não uma falha demonstrada do broker; o output sanitizado não confirmou o código do Problem Details nem a chamada exata. Portanto, essa execução não prova compatibilidade, recovery ou retenção e não conclui 2.1–2.4. A tarefa 1.3 e FNR-026 em 7/15 permanecem inalteradas.
+
+- [ ] 2.1 Selecionar e registrar a versão usada na validação local; configurar TLS, publisher confirms, roteamento e fila durável/persistente compatível. Verificar com testes de configuração/topologia que ausência ou incompatibilidade falha fechada; compatibilidade CloudAMQP real continua exigindo evidência própria antes de habilitar.
+- [ ] 2.2 Implementar estado persistido de recovery e reconciliação transacional pela outbox, respeitando outbox ainda pendente, intervalo e limite finitos, mesma SyncRun/janela, lock, lease/fencing e separação do orçamento financeiro. Validar com testes focados de domínio e PostgreSQL descartável, incluindo migration aditiva se necessária.
+- [ ] 2.3 Testar configuração ausente ou incompatível em modo fail-closed; verificar que a sincronização permanece indisponível e que testes/capturas não expõem secrets.
+- [ ] 2.4 Provar localmente outbox pendente, confirmação seguida de ausência de início, mensagem original atrasada após reenvio, interrupção durante consumo, lease expirada, redelivery, duplicata, commit antes de ack, concorrência de recovery e orçamento esgotado. Verificar mesma SyncRun, ausência de efeitos duplicados e estado bloqueado observável usando somente PostgreSQL/RabbitMQ descartáveis e dados sintéticos.
 
 ## 3. Validação hospedada somente com autorização operacional futura
 
-- [ ] 3.1 Antes de configurar qualquer serviço, obter autorizações específicas; confirmar destino, custo zero, secrets protegidos e compatibilidade real. Sem autorização, registrar bloqueio.
-- [ ] 3.2 Medir suspensão após inatividade e retomada por requisição HTTP real; com dados sintéticos, verificar fila, limites, persistência e redelivery. Registrar latência observada, sem pings artificiais ou SLA; não executar sync financeira real.
-- [ ] 3.3 Confirmar recuperação Neon aplicável e os gates de migration da FNR-026 antes de alterar schema ou habilitar uso dependente.
+- [ ] 3.1 Antes de configurar qualquer serviço, obter autorizações específicas; confirmar destino, custo zero, secrets protegidos e compatibilidade real. Registrar evidências sanitizadas; sem autorização, não executar a operação e manter o gate aberto.
+- [ ] 3.2 Somente após autorização, medir suspensão e retomada por requisição HTTP real e verificar fila, limites, persistência e redelivery com dados sintéticos. Registrar latência observada, sem pings artificiais, SLA ou sync financeira real.
+- [ ] 3.3 Somente após autorização específica independente, confirmar recuperação Neon aplicável e gates de migration FNR-026 antes de alterar schema ou habilitar uso dependente. Sem autorização/evidência, manter a tarefa bloqueada; esta mudança não opera Neon.
 
 ## 4. Fechamento
 
-- [ ] 4.1 Executar validações proporcionais, `openspec validate` e diff/links; registrar apenas evidências reais e limitações.
-- [ ] 4.2 Conferir FNR-040, atualizar estado do backlog e submeter a validação final FNR-028; não declarar disponibilidade contínua ou aceite hospedado sem prova.
+- [ ] 4.1 Executar validações proporcionais, `openspec validate rabbitmq-executor-free-stack --strict`, conferência de diff/links e testes/builds pertinentes; registrar resultados reais, limitações e bloqueios.
+- [ ] 4.2 Conferir critérios de aceite FNR-040, atualizar estado do Backlog com evidência verdadeira e submeter a validação final FNR-028; não declarar disponibilidade contínua nem aceite hospedado sem prova.
+
+## Workflow follow-up
+
+- Após validação e aceite da implementação, sincronizar a delta spec com a spec consolidada e arquivar a mudança conforme o fluxo autorizado; registrar base/branch e referências reais sem tratar sync ou archive como merge, publicação ou evidência operacional.
