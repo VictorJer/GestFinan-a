@@ -25,7 +25,9 @@ Criar serviço Docker Render com contexto na raiz e `backend/Dockerfile`; deslig
 
 **Revisão de D1 (30/11/2026; aprovação documental própria pendente):** o titular escolheu retirar a aprovação GitHub obrigatória e a aprovação do último push para permitir PR de autor único. Manter PR obrigatório, os três checks estritos e a proteção de administradores. A ausência de review formal deixa de impedir o merge, mas não constitui revisão humana aprovada. O bloqueio equivalente de revisão/migration exigido por D1/DT-61 ainda não foi definido nem verificado; manter o gate Render desabilitado e a tarefa 3.2 aberta, sem declarar a entrega hospedada pronta.
 
-**Estado observado:** a API GitHub confirmou zero aprovações obrigatórias e última aprovação desabilitada, preservando PR obrigatório, três checks estritos e aplicação da proteção a administradores. O PR #57 está aberto e mergeável após checks, mas essa observação não comprova o bloqueio humano equivalente nem habilita o deploy FNR-026.
+**Fotografia observada antes das integrações (30/11/2026):** a consulta de política então registrada confirmou zero aprovações obrigatórias e última aprovação desabilitada, preservando PR obrigatório, três checks estritos e aplicação da proteção a administradores. Naquela fotografia, o PR #57 estava aberto e mergeável após checks; isso não comprovava o bloqueio humano equivalente nem habilitava o deploy FNR-026.
+
+**Estado factual posterior (30/11/2026):** PR #57 foi integrado pelo merge `0322268` (head `fed3f35`) e PR #58 pelo merge `f52102c` (head `2f85e41`). Cada PR reportou `SUCCESS` nos três jobs do próprio head; as consultas retornaram `reviews: []`. A configuração ativa de proteção não foi reconsultada nesta atualização, e os resultados não comprovam checks do merge ou publicação. FNR-026 continua em 7/15; permanecem abertos o gate humano equivalente de revisão/migration, a tarefa 3.2 e os gates operacionais registrados nas tarefas. Nenhuma aprovação documental ou prontidão hospedada é inferida.
 
 ### D2 — Destino de banco e migrations com autorização separada
 
