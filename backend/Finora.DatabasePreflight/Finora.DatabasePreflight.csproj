@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Mantém a ferramenta de preflight isolada da inicialização HTTP e sem dependência nova. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Finora.Infrastructure/Finora.Infrastructure.csproj" />
+  </ItemGroup>
+</Project>

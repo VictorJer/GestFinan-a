@@ -718,6 +718,12 @@
           "MediatR": "[12.5.0, )"
         }
       },
+      "finora.databasepreflight": {
+        "type": "Project",
+        "dependencies": {
+          "Finora.Infrastructure": "[1.0.0, )"
+        }
+      },
       "finora.domain": {
         "type": "Project"
       },

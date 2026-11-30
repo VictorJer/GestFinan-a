@@ -334,6 +334,8 @@ public sealed class PostgreSqlRabbitMqSyncRunIntegrationTests
         configuration["Messaging:RabbitMq:Username"] = broker.Username;
         configuration["Messaging:RabbitMq:Password"] = broker.Password;
         configuration["Messaging:RabbitMq:UseTls"] = "false";
+        // O host descartável cria intenções distintas para exercitar o transporte; o cooldown de produção é coberto separadamente.
+        configuration["ConnectionUpdatePolicy:MinimumRequestInterval"] = "00:00:01";
         return configuration;
     }
 

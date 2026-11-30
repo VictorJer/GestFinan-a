@@ -1,0 +1,78 @@
+# Mantém publicação e CI em workflows separados; o gate externo continua desligado até validação autorizada.
+name: Finora Render Deploy
+
+on:
+  workflow_run:
+    workflows:
+      - Finora CI
+    types:
+      - completed
+    branches:
+      - main
+
+# A inspeção usa somente leitura no GitHub; o segredo do Render só chega ao job condicionado.
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  verify-deploy-gates:
+    name: Verify simulated deploy gates
+    runs-on: ubuntu-latest
+    steps:
+      # O evento workflow_run pode vir de PR não confiável; este job usa apenas o código da revisão default.
+      - name: Checkout trusted default-branch revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+
+      # Reusa a versão Node fixada no CI, sem instalar dependências externas para os testes simulados.
+      - name: Setup Node.js 24
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+
+      # Exercita decisões de gate sem chamar GitHub ou Render.
+      - name: Test simulated release gates
+        run: node --test .github/scripts/render-deploy.test.mjs
+
+  deploy:
+    name: Deploy verified main commit to Render
+    needs: verify-deploy-gates
+    if: >-
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      vars.FNR_026_RENDER_DEPLOY_GATE == 'verified'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    concurrency:
+      # Uma implantação ativa termina antes da próxima; somente a pendência mais nova é preservada.
+      group: fnr-026-render-production
+      cancel-in-progress: false
+      queue: single
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      # Não faz checkout do SHA do evento: o script e o workflow vêm da revisão default confiável.
+      - name: Checkout trusted default-branch revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+
+      # O runtime é fixado sem dependências externas no script de publicação.
+      - name: Setup Node.js 24
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+
+      # O script valida evento, SHA, jobs, HEAD, serviço e auto-deploy antes de enviar o commitId.
+      - name: Deploy exact verified commit
+        run: node .github/scripts/render-deploy.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          FNR_026_RENDER_DEPLOY_GATE: ${{ vars.FNR_026_RENDER_DEPLOY_GATE }}
+          RENDER_API_TOKEN: ${{ secrets.FNR_026_RENDER_API_TOKEN }}
+          RENDER_SERVICE_ID: ${{ vars.FNR_026_RENDER_SERVICE_ID }}
