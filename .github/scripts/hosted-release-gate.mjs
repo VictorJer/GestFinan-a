@@ -43,7 +43,7 @@ function createReadOnlyClient(environment) {
   });
 }
 
-// Confere que o evento e a API ainda descrevem o mesmo PR, merge ref, base e head.
+// Confere o PR do evento contra a API atual; a API é autoritativa para o merge SHA sintético.
 export async function validatePullRequestCandidate({
   payload,
   environment,
@@ -73,11 +73,10 @@ export async function validatePullRequestCandidate({
     !/^[a-f0-9]{40}$/i.test(pullRequest?.base?.sha ?? "") ||
     !/^[a-f0-9]{40}$/i.test(candidateSha ?? "") ||
     !/^[a-f0-9]{40}$/i.test(pullRequest?.head?.sha ?? "") ||
-    pullRequest?.merge_commit_sha !== candidateSha ||
     environment.GITHUB_REF !== `refs/pull/${pullNumber}/merge`
   ) {
     reject(
-      "O evento não é um PR aberto válido para main com SHA candidato verificável.",
+      "O evento não é um PR aberto válido para main com base, head e ref verificáveis.",
     );
   }
 

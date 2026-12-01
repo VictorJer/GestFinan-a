@@ -72,13 +72,29 @@ test("vincula gate pré-merge à base, head e merge SHA atuais", async () => {
   assert.equal(candidate.mergeSha, mergeSha);
 });
 
+// O evento não é a fonte autoritativa do SHA sintético; a leitura REST atual precisa coincidir com GITHUB_SHA.
+test("aceita payload sem merge_commit_sha quando a API confirma o SHA candidato", async () => {
+  const candidate = await validatePullRequestCandidate({
+    payload: makePullRequestPayload({ merge_commit_sha: undefined }),
+    environment: {
+      GITHUB_REPOSITORY: repository,
+      GITHUB_EVENT_NAME: "pull_request",
+      GITHUB_SHA: mergeSha,
+      GITHUB_REF: "refs/pull/42/merge",
+    },
+    client: makeClient(),
+  });
+
+  assert.equal(candidate.mergeSha, mergeSha);
+});
+
 // Estado alterado, branch base atualizada ou merge ref diferente invalidam a aprovação anterior.
 for (const [label, payload, environment, apiOverrides] of [
   [
-    "merge SHA do evento divergente",
-    makePullRequestPayload({ merge_commit_sha: "e".repeat(40) }),
+    "merge SHA da API divergente",
+    makePullRequestPayload(),
     { GITHUB_SHA: mergeSha, GITHUB_REF: "refs/pull/42/merge" },
-    {},
+    { merge_commit_sha: "e".repeat(40) },
   ],
   [
     "ref que não é o merge ref",
