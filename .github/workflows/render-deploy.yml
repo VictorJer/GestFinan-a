@@ -34,10 +34,11 @@ jobs:
 
       # Exercita decisões de gate sem chamar GitHub ou Render.
       - name: Test simulated release gates
-        run: node --test .github/scripts/render-deploy.test.mjs
+        run: node --test .github/scripts/production-gate.test.mjs .github/scripts/hosted-release-gate.test.mjs .github/scripts/render-deploy.test.mjs
 
-  deploy:
-    name: Deploy verified main commit to Render
+  # Faz todas as leituras e publica SHA/evidência no resumo antes de solicitar aprovação humana.
+  prepare-deploy:
+    name: Preflight exact SHA and migration evidence
     needs: verify-deploy-gates
     if: >-
       github.event.workflow_run.event == 'push' &&
@@ -45,7 +46,45 @@ jobs:
       github.event.workflow_run.conclusion == 'success' &&
       vars.FNR_026_RENDER_DEPLOY_GATE == 'verified'
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      # O workflow e o validador vêm da revisão default confiável, nunca do SHA de evento.
+      - name: Checkout trusted default-branch revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      # Node 24 é suficiente para consultas GitHub e validação local do manifesto.
+      - name: Setup Node.js 24
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+
+      # Só usa GITHUB_TOKEN read-only; nenhum segredo Render está disponível neste preflight.
+      - name: Validate release gates before approval
+        run: node .github/scripts/hosted-release-gate.mjs --release-preflight
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_API_URL: ${{ github.api_url }}
+
+  deploy:
+    name: Deploy verified main commit to Render
+    needs: prepare-deploy
+    if: >-
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      vars.FNR_026_RENDER_DEPLOY_GATE == 'verified'
+    runs-on: ubuntu-latest
     timeout-minutes: 60
+    environment:
+      name: render-production
+      url: https://github.com/${{ github.repository }}/commit/${{ github.event.workflow_run.head_sha }}
     concurrency:
       # Uma implantação ativa termina antes da próxima; somente a pendência mais nova é preservada.
       group: fnr-026-render-production

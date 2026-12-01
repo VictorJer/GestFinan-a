@@ -102,8 +102,8 @@ jobs:
         shell: pwsh
         run: .github/scripts/Assert-TrxNoSkippedTests.ps1 -ResultsDirectory '${{ runner.temp }}/backend-postgres-trx'
 
-  frontend:
-    name: frontend
+  frontend-validation:
+    name: frontend-validation
     runs-on: ubuntu-latest
     steps:
       # Checkout imutável compartilhado pelos checks do workflow.
@@ -137,3 +137,120 @@ jobs:
       - name: Build frontend for production
         run: npm run build -- --configuration production
         working-directory: frontend
+
+  # O ambiente é consultado somente depois de todos os testes e antes do check final obrigatório.
+  premerge-evidence:
+    name: Validate migration evidence for pull request
+    if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main'
+    needs:
+      - backend-no-postgres
+      - backend-postgres
+      - frontend-validation
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: none
+    steps:
+      # O script lê os arquivos pela API Contents no SHA de merge, sem executar testes novamente.
+      - name: Checkout candidate tree
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      # Usa Node 24 para validar o manifesto e as regras reais do único Environment.
+      - name: Setup Node.js 24
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+
+      # A prova e as regras são obtidas read-only; este job não recebe token nem ID Render.
+      - name: Validate candidate evidence before approval
+        run: node .github/scripts/hosted-release-gate.mjs --premerge-check
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_SHA: ${{ github.sha }}
+          GITHUB_REF: ${{ github.ref }}
+          GITHUB_API_URL: ${{ github.api_url }}
+
+  # A aprovação do mesmo Environment não executa código do PR antes da liberação humana.
+  premerge-approval:
+    name: Approve migration evidence for pull request
+    if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main'
+    needs:
+      - premerge-evidence
+    runs-on: ubuntu-latest
+    environment:
+      name: render-production
+      url: https://github.com/${{ github.repository }}/commit/${{ github.sha }}
+    permissions:
+      contents: none
+      pull-requests: none
+    steps:
+      # O job protegido não faz checkout, usa token ou executa código do PR; a liberação é a decisão humana explícita.
+      - name: Record approved Environment gate
+        run: 'true'
+
+  # Só após a aprovação humana o SHA do PR é novamente consultado e validado.
+  premerge-revalidation:
+    name: Revalidate approved pull request evidence
+    if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main'
+    needs:
+      - premerge-approval
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: none
+    steps:
+      # O código do PR somente é executado depois que render-production liberou o job anterior.
+      - name: Checkout approved candidate tree
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      # Revalida PR, base, merge SHA, evidência e configuração após a aprovação humana.
+      - name: Revalidate after pre-merge approval
+        run: node .github/scripts/hosted-release-gate.mjs --post-approval-check
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_SHA: ${{ github.sha }}
+          GITHUB_REF: ${{ github.ref }}
+          GITHUB_API_URL: ${{ github.api_url }}
+
+  # Este agregador mantém o nome exato `frontend` que a proteção de main já exige.
+  frontend:
+    name: frontend
+    if: always()
+    needs:
+      - backend-no-postgres
+      - backend-postgres
+      - frontend-validation
+      - premerge-evidence
+      - premerge-approval
+      - premerge-revalidation
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      # O agregador só executa código após testes e gates; checkout não persiste credenciais no runner.
+      - name: Checkout candidate gate code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      # A função comum rejeita resultados ausentes, falhos, ignorados ou incompatíveis com o evento.
+      - name: Require all CI and pre-merge gates
+        run: node .github/scripts/hosted-release-gate.mjs --aggregate-frontend
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF: ${{ github.ref }}
+          NEEDS_BACKEND_NO_POSTGRES: ${{ needs.backend-no-postgres.result }}
+          NEEDS_BACKEND_POSTGRES: ${{ needs.backend-postgres.result }}
+          NEEDS_FRONTEND_VALIDATION: ${{ needs.frontend-validation.result }}
+          NEEDS_PREMERGE_EVIDENCE: ${{ needs.premerge-evidence.result }}
+          NEEDS_PREMERGE_APPROVAL: ${{ needs.premerge-approval.result }}
+          NEEDS_PREMERGE_REVALIDATION: ${{ needs.premerge-revalidation.result }}

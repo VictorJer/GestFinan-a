@@ -1,16 +1,50 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
+import { productionGateConstants } from "./production-gate.mjs";
 import {
   ReleaseGateError,
   assertRuntimeConfig,
+  createApiClient,
   runRenderDeploy,
 } from "./render-deploy.mjs";
 
 const repository = "VictorJer/GestFinan-a";
 const sha = "a".repeat(40);
 const serviceId = "srv-test-service";
+
+// Produz fixtures da API Contents com o hash de blob Git real dos bytes testados.
+function makeGitHubFile(path, content) {
+  const bytes = Buffer.isBuffer(content)
+    ? content
+    : Buffer.from(content, "utf8");
+  const header = Buffer.from(`blob ${bytes.length}\0`, "utf8");
+  return {
+    type: "file",
+    path,
+    sha: createHash("sha1")
+      .update(Buffer.concat([header, bytes]))
+      .digest("hex"),
+    encoding: "base64",
+    content: bytes.toString("base64"),
+  };
+}
+
+// Usa somente o manifesto e a documentação versionados, sem rede ou dados reais de ambiente.
+const evidenceFiles = {
+  [productionGateConstants.manifestPath]: makeGitHubFile(
+    productionGateConstants.manifestPath,
+    await readFile(
+      new URL("../deploy-evidence/fnr-026-production.json", import.meta.url),
+    ),
+  ),
+  [productionGateConstants.evidenceDocumentPath]: makeGitHubFile(
+    productionGateConstants.evidenceDocumentPath,
+    await readFile(new URL("../../docs/AMBIENTE.md", import.meta.url)),
+  ),
+};
 
 // Produz uma fixture sintética equivalente ao evento workflow_run de um push aprovado em main.
 function makePayload(overrides = {}) {
@@ -50,7 +84,7 @@ function makeApiRun(overrides = {}) {
   };
 }
 
-// Os três jobs simulados correspondem aos nomes estáveis definidos no workflow de CI.
+// Os três checks exigidos pela proteção de main preservam nomes e SHA estáveis.
 function makeJobs(overrides = {}) {
   return ["backend-no-postgres", "backend-postgres", "frontend"].map(
     (name) => ({
@@ -80,9 +114,39 @@ function makeService(overrides = {}) {
 
 // Um fake rastreia chamadas de escrita e permite variar a resposta do Render sem rede.
 function makeClient({
-  mainShas = [sha, sha, sha],
+  mainShas = [sha, sha, sha, sha],
   payloadRun = makeApiRun(),
   jobs = makeJobs(),
+  environment = {
+    name: "render-production",
+    can_admins_bypass: false,
+    protection_rules: [
+      {
+        id: 1,
+        type: "required_reviewers",
+        prevent_self_review: false,
+        reviewers: [
+          {
+            type: "User",
+            reviewer: { login: "VictorJer", id: 185847552 },
+          },
+        ],
+      },
+      { id: 2, type: "branch_policy" },
+    ],
+    deployment_branch_policy: {
+      protected_branches: false,
+      custom_branch_policies: true,
+    },
+  },
+  branchPolicies = {
+    total_count: 2,
+    branch_policies: [
+      { name: "main", type: "branch" },
+      { name: "refs/pull/*/merge", type: "branch" },
+    ],
+  },
+  repositoryFiles = evidenceFiles,
   service = makeService(),
   activeDeploys = [],
   createResponse = {
@@ -104,6 +168,16 @@ function makeClient({
     },
     async listWorkflowRunJobs() {
       return jobs;
+    },
+    async getProductionEnvironment() {
+      return environment;
+    },
+    async listProductionBranchPolicies() {
+      return branchPolicies;
+    },
+    async getRepositoryContent(_repository, filePath, ref) {
+      assert.equal(ref, sha);
+      return repositoryFiles[filePath] ?? null;
     },
     async getMainSha() {
       const value = mainShas[Math.min(mainIndex, mainShas.length - 1)];
@@ -217,7 +291,7 @@ test("bloqueia SHA obsoleto antes de consultar Render", async () => {
 });
 
 test("bloqueia quando main avança entre preflight e POST", async () => {
-  const client = makeClient({ mainShas: [sha, "b".repeat(40)] });
+  const client = makeClient({ mainShas: [sha, sha, "b".repeat(40)] });
   await assert.rejects(execute(client), /main avançou antes do acionamento/);
   assert.equal(client.calls.create.length, 0);
 });
@@ -225,7 +299,7 @@ test("bloqueia quando main avança entre preflight e POST", async () => {
 // Se main avança depois que o deploy válido começou, a execução registra a divergência e a fila serial mantém a nova revisão pendente.
 test("registra avanço de main enquanto o deploy anterior termina", async () => {
   const newerSha = "b".repeat(40);
-  const client = makeClient({ mainShas: [sha, sha, newerSha] });
+  const client = makeClient({ mainShas: [sha, sha, sha, newerSha] });
 
   const result = await execute(client);
 
@@ -302,6 +376,51 @@ test("exige credenciais e gate externo antes de iniciar chamadas", () => {
   );
 });
 
+// Os gates de PR consultam endpoints públicos sem colocar GITHUB_TOKEN no ambiente do candidato.
+test("cliente GitHub anônimo não envia cabeçalho Authorization", async () => {
+  let requestOptions;
+  const client = createApiClient({
+    githubToken: "",
+    renderToken: "",
+    fetchImpl: async (_url, options) => {
+      requestOptions = options;
+      return new Response('{"number":42}', { status: 200 });
+    },
+  });
+
+  const result = await client.getPullRequest(repository, 42);
+
+  assert.equal(result.number, 42);
+  assert.equal(Object.hasOwn(requestOptions.headers, "Authorization"), false);
+});
+
+// Divergência no reviewer ou nas regras do Environment bloqueia antes de consultar o serviço Render.
+test("bloqueia sem chamar Render se reviewer ou política do Environment divergir", async () => {
+  const client = makeClient({
+    environment: {
+      name: "render-production",
+      protection_rules: [],
+      deployment_branch_policy: {
+        protected_branches: false,
+        custom_branch_policies: true,
+      },
+    },
+  });
+  await assert.rejects(execute(client), /ausente ou tem regras inesperadas/);
+  assert.equal(client.calls.renderReads, 0);
+  assert.equal(client.calls.create.length, 0);
+});
+
+// Os testes unitários do gate também verificam evidência, Environment e agregação frontend sem rede.
+test("workflow de simulação executa todos os testes de gate hospedado", async () => {
+  const workflow = await readFile(
+    new URL("../workflows/render-deploy.yml", import.meta.url),
+    "utf8",
+  );
+  assert.match(workflow, /production-gate\.test\.mjs/);
+  assert.match(workflow, /render-deploy\.test\.mjs/);
+});
+
 // A configuração versionada confirma a serialização sem cancelamento do deploy ativo e o gate desabilitado por padrão.
 test("workflow mantém publicação serializada e condicionada ao gate externo", async () => {
   const workflow = await readFile(
@@ -312,4 +431,13 @@ test("workflow mantém publicação serializada e condicionada ao gate externo",
   assert.match(workflow, /cancel-in-progress: false/);
   assert.match(workflow, /queue: single/);
   assert.match(workflow, /FNR_026_RENDER_DEPLOY_GATE == 'verified'/);
+  assert.match(workflow, /prepare-deploy:/);
+  assert.match(workflow, /name: render-production/);
+  assert.match(workflow, /hosted-release-gate\.test\.mjs/);
+
+  const preflightJob = workflow
+    .split("  prepare-deploy:")[1]
+    ?.split("  deploy:")[0];
+  assert.ok(preflightJob, "o preflight deve ser um job separado do deploy");
+  assert.doesNotMatch(preflightJob, /RENDER_API_TOKEN|RENDER_SERVICE_ID/);
 });

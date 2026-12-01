@@ -1,0 +1,23 @@
+{
+  "schemaVersion": "fnr-026-production-migration-evidence/v1",
+  "destinationAlias": "neon-production",
+  "postgresMajor": 18,
+  "migrationTarget": "20261128011938_AddInvestmentPortfolio",
+  "latestAppliedMigration": "20261128011938_AddInvestmentPortfolio",
+  "preflight": {
+    "mode": "authenticated-read-only",
+    "exitCode": 0,
+    "applied": 9,
+    "pending": 0,
+    "unknown": 0
+  },
+  "migrationSqlSha256": "435C0DE742537BB834AFD248F4CDA6284D11BC4D16AF1721F05F84A8A255177C",
+  "source": {
+    "path": "docs/AMBIENTE.md",
+    "section": "FNR-026 — aplicação e verificação da primeira migration (tarefa 2.4, 30/11/2026)"
+  },
+  "sequenceException": {
+    "scope": "first-hosted-deployment-only",
+    "note": "PRs #57/#58 preceded this migration; it was applied and verified before any deploy. This exception does not change the permanent pre-merge order."
+  }
+}

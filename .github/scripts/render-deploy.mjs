@@ -1,6 +1,10 @@
 import { readFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
+import {
+  assertCandidateEvidence,
+  assertProductionEnvironment,
+} from "./production-gate.mjs";
 
 const EXPECTED_WORKFLOW_NAME = "Finora CI";
 const EXPECTED_WORKFLOW_PATH = ".github/workflows/ci.yml";
@@ -125,27 +129,25 @@ export function assertWorkflowRunMatches(candidate, run) {
   return { ...candidate, runAttempt: Number(run.run_attempt) };
 }
 
-// Exige exatamente os três jobs conhecidos, sem aceitar job ausente, ignorado, neutro ou de outra tentativa.
+// Localiza os três contextos obrigatórios sem confundi-los com jobs auxiliares do workflow.
 export function assertRequiredJobs(candidate, jobs) {
-  if (!Array.isArray(jobs) || jobs.length !== REQUIRED_CI_JOBS.length) {
-    reject(
-      "A lista de jobs do CI está ausente ou não corresponde aos três jobs esperados.",
-    );
+  if (!Array.isArray(jobs)) {
+    reject("A lista de jobs do CI está ausente ou não é válida.");
   }
 
-  const names = jobs.map((job) => job?.name);
-  if (
-    new Set(names).size !== REQUIRED_CI_JOBS.length ||
-    REQUIRED_CI_JOBS.some((name) => !names.includes(name))
-  ) {
+  const required = new Map(
+    REQUIRED_CI_JOBS.map((name) => [
+      name,
+      jobs.filter((job) => job?.name === name),
+    ]),
+  );
+  if ([...required.values()].some((matches) => matches.length !== 1)) {
     reject("Os jobs do CI estão ausentes, duplicados ou inesperados.");
   }
 
-  for (const job of jobs) {
+  for (const [name, [job]] of required) {
     if (job?.status !== "completed" || job?.conclusion !== "success") {
-      reject(
-        `O job obrigatório ${job?.name ?? "(sem nome)"} não concluiu com sucesso.`,
-      );
+      reject(`O job obrigatório ${name} não concluiu com sucesso.`);
     }
     if (
       job?.head_sha !== candidate.sha ||
@@ -168,7 +170,7 @@ function makeRequest(fetchImpl, token, serviceName) {
         method,
         headers: {
           Accept: "application/json",
-          Authorization: `Bearer ${token}`,
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
           ...(body ? { "Content-Type": "application/json" } : {}),
           ...(serviceName === "GitHub"
             ? { "X-GitHub-Api-Version": "2022-11-28" }
@@ -267,6 +269,57 @@ export function createApiClient({
       if (!isSha(response?.object?.sha))
         reject("A API não confirmou um SHA atual válido para main.");
       return response.object.sha;
+    },
+    // Lê a configuração pública do único Environment e seus padrões de branch autorizados.
+    async getProductionEnvironment(repository) {
+      const path = `${repositoryPath(repository)}/environments/render-production`;
+      return (await requestGitHub(githubUrl(path))).data;
+    },
+    async listProductionBranchPolicies(repository) {
+      const policies = [];
+      const path = `${repositoryPath(repository)}/environments/render-production/deployment-branch-policies`;
+      for (let page = 1; page <= 10; page += 1) {
+        const url = new URL(githubUrl(path));
+        url.searchParams.set("per_page", "100");
+        url.searchParams.set("page", String(page));
+        const response = (await requestGitHub(url.toString())).data;
+        if (
+          !Array.isArray(response?.branch_policies) ||
+          !Number.isInteger(response?.total_count)
+        ) {
+          reject(
+            "A API não retornou as políticas de branch do Environment no formato esperado.",
+          );
+        }
+        policies.push(...response.branch_policies);
+        if (policies.length >= response.total_count) {
+          return {
+            total_count: response.total_count,
+            branch_policies: policies,
+          };
+        }
+        if (response.branch_policies.length === 0) {
+          reject(
+            "A paginação das políticas de branch terminou antes do total informado.",
+          );
+        }
+      }
+      reject(
+        "As políticas de branch do Environment excederam o limite de páginas permitido.",
+      );
+    },
+    // Obtém bytes versionados por ref imutável para que evidência e SHA não dependam do checkout do runner.
+    async getRepositoryContent(repository, filePath, ref) {
+      const encodedPath = filePath.split("/").map(encodeURIComponent).join("/");
+      const path = `${repositoryPath(repository)}/contents/${encodedPath}`;
+      const url = new URL(githubUrl(path));
+      url.searchParams.set("ref", ref);
+      return (await requestGitHub(url.toString())).data;
+    },
+    // Reconfere pela API que o PR ainda aponta para o head e a base que originaram a aprovação.
+    async getPullRequest(repository, pullNumber) {
+      const path = `${repositoryPath(repository)}/pulls/${pullNumber}`;
+      return (await requestGitHub(githubUrl(path))).data;
     },
     // Consulta serviço e deploys para falhar fechado antes de qualquer POST de publicação.
     async getRenderService(serviceId) {
@@ -410,6 +463,49 @@ async function waitForRenderDeploy({
   );
 }
 
+// Revalida workflow, jobs, Environment, evidência imutável e HEAD sem chamar Render.
+export async function validateReleaseCandidate({
+  payload,
+  repository,
+  client,
+}) {
+  const eventCandidate = candidateFromEvent(payload, repository);
+  const apiRun = await client.getWorkflowRun(repository, eventCandidate.runId);
+  const candidate = assertWorkflowRunMatches(eventCandidate, apiRun);
+  const jobs = await client.listWorkflowRunJobs(repository, candidate.runId);
+  assertRequiredJobs(candidate, jobs);
+
+  const [environment, branchPolicies, manifestFile, evidenceDocumentFile] =
+    await Promise.all([
+      client.getProductionEnvironment(repository),
+      client.listProductionBranchPolicies(repository),
+      client.getRepositoryContent(
+        repository,
+        ".github/deploy-evidence/fnr-026-production.json",
+        candidate.sha,
+      ),
+      client.getRepositoryContent(
+        repository,
+        "docs/AMBIENTE.md",
+        candidate.sha,
+      ),
+    ]);
+  assertProductionEnvironment(environment, branchPolicies);
+  const evidence = assertCandidateEvidence({
+    candidateSha: candidate.sha,
+    repository,
+    manifestFile,
+    evidenceDocumentFile,
+  });
+
+  const currentMainSha = await client.getMainSha(repository);
+  if (currentMainSha !== candidate.sha) {
+    reject("O SHA validado já não é o HEAD atual de main.");
+  }
+
+  return { candidate, currentMainSha, evidence };
+}
+
 // Combina os gates do CI, HEAD atual e configuração Render antes de enviar somente o commit validado.
 export async function runRenderDeploy({
   payload,
@@ -426,15 +522,12 @@ export async function runRenderDeploy({
     reject(
       "O gate externo de publicação ainda não foi marcado como verificado.",
     );
-  const eventCandidate = candidateFromEvent(payload, repository);
-  const apiRun = await client.getWorkflowRun(repository, eventCandidate.runId);
-  const candidate = assertWorkflowRunMatches(eventCandidate, apiRun);
-  const jobs = await client.listWorkflowRunJobs(repository, candidate.runId);
-  assertRequiredJobs(candidate, jobs);
-
-  const firstMainSha = await client.getMainSha(repository);
-  if (firstMainSha !== candidate.sha)
-    reject("O SHA validado já não é o HEAD atual de main.");
+  const firstValidation = await validateReleaseCandidate({
+    payload,
+    repository,
+    client,
+  });
+  const candidate = firstValidation.candidate;
 
   const service = await client.getRenderService(serviceId);
   assertRenderService(service, { serviceId, repository });
@@ -444,7 +537,27 @@ export async function runRenderDeploy({
   });
   assertNoActiveDeploys(activeDeploys);
 
-  // A segunda leitura reduz a janela de corrida entre a validação de HEAD e o acionamento Render.
+  // Rele a aprovação, os checks e os bytes da evidência depois do Environment e antes de consultar Render outra vez.
+  const immediatelyBeforeRenderValidation = await validateReleaseCandidate({
+    payload,
+    repository,
+    client,
+  });
+  if (immediatelyBeforeRenderValidation.candidate.sha !== candidate.sha) {
+    reject(
+      "O SHA do candidato mudou durante a aprovação; deploy interrompido.",
+    );
+  }
+
+  const finalService = await client.getRenderService(serviceId);
+  assertRenderService(finalService, { serviceId, repository });
+  const finalActiveDeploys = await client.listDeploys({
+    serviceId,
+    statuses: ACTIVE_DEPLOY_STATUSES,
+  });
+  assertNoActiveDeploys(finalActiveDeploys);
+
+  // A leitura de HEAD final é imediatamente anterior ao POST para reduzir a janela de corrida.
   const immediatelyBeforeDeploySha = await client.getMainSha(repository);
   if (immediatelyBeforeDeploySha !== candidate.sha)
     reject(
@@ -493,6 +606,8 @@ export async function runRenderDeploy({
     deployedSha: completedDeploy.commit.id,
     currentMainSha,
     mainAdvancedDuringDeploy: currentMainSha !== candidate.sha,
+    manifestSha256: immediatelyBeforeRenderValidation.evidence.manifestSha256,
+    manifestUrl: immediatelyBeforeRenderValidation.evidence.manifestUrl,
   };
 }
 

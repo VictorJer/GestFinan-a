@@ -45,6 +45,42 @@ A publicação da API SHALL usar somente o commit integrado aprovado de `main` c
 - **WHEN** uma solicitação de publicação antiga termina depois de uma revisão mais nova aprovada
 - **THEN** a revisão antiga não substitui a nova no serviço hospedado
 
+### Requirement: Gate humano pré-merge e liberação de publicação
+Uma revisão candidata SHALL exigir aprovação humana e evidência de migration/preflight vinculada à sua árvore antes da integração; a publicação SHALL exigir nova aprovação para o SHA exato e falhar fechada diante de validação ausente ou divergente.
+
+#### Scenario: Gate pré-merge ausente ou inválido
+- **GIVEN** um pull request destinado a `main`
+- **WHEN** falta a aprovação pré-merge em `render-production`, a evidência de migration/preflight não está presente na árvore do SHA candidato, a configuração efetiva do Environment diverge do contrato, ou qualquer teste obrigatório não concluiu com `success`
+- **THEN** o contexto obrigatório `frontend` não conclui com sucesso, a proteção existente impede a integração e nenhum deploy é disparado
+
+#### Scenario: Publicação autorizada para o SHA atual
+- **GIVEN** os três testes obrigatórios concluíram com `success` no SHA candidato, a evidência está presente na árvore desse SHA, o gate pré-merge concluiu e `HEAD(main)` continua correspondente
+- **WHEN** a pessoa autorizada aprova novamente `render-production` para a publicação e o SHA permanece o HEAD de `main`
+- **THEN** somente esse SHA pode ser enviado ao Render e a revisão, as aprovações e a evidência ficam auditáveis sem segredos
+
+#### Scenario: SHA obsoleto após aprovação
+- **GIVEN** a aprovação humana foi registrada para um SHA candidato
+- **WHEN** `main` avança antes do acionamento do Render ou qualquer check/evidência deixa de corresponder ao candidato
+- **THEN** nenhum deploy é disparado para o SHA antigo
+
+#### Scenario: Ambiente de produção ausente ou sem proteção
+- **GIVEN** um job de gate pré-merge ou publicação referencia `render-production`
+- **WHEN** a API não confirma o reviewer, `prevent_self_review=false`, as regras exatas de branch ou a aprovação efetiva do job
+- **THEN** o contexto obrigatório `frontend` falha no PR ou o workflow de publicação bloqueia antes de chamar a API Render
+
+### Requirement: Environment único para aprovação e publicação
+Os gates pré-merge e de publicação SHALL reutilizar exclusivamente `render-production`, com reviewer `VictorJer`, `prevent_self_review=false`, `can_admins_bypass=false` e regras limitadas a `main` e `refs/pull/*/merge`; nenhum outro Environment será criado.
+
+#### Scenario: PR ou publicação aprovada no Environment
+- **GIVEN** um job do gate pré-merge ou da publicação referencia `render-production`
+- **WHEN** a pessoa configurada aprova o job após conferir SHA e evidência correspondentes
+- **THEN** o Environment autoriza somente os refs configurados e o job revalida a proteção antes de prosseguir
+
+#### Scenario: Configuração do Environment diverge
+- **GIVEN** o Environment está ausente ou sua configuração foi alterada
+- **WHEN** reviewer, autoaprovação, bypass administrativo ou política de branch diverge do contrato
+- **THEN** o gate falha fechado sem criar outro Environment nem alterar as proteções de `main`
+
 ### Requirement: Diagnóstico e acesso hospedados verificáveis
 A entrega hospedada SHALL permitir conferir liveness, login do titular, autorização e leitura protegida no banco autorizado com evidência sanitizada; SHALL distinguir essas provas de prontidão financeira e de aceite funcional final.
 
