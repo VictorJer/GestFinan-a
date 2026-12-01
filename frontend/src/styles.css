@@ -36,6 +36,25 @@ body {
   font-family: var(--font-finora-sans);
 }
 
+/* Mantém o conteúdo alinhado ao shell e amplia a área útil sem esticar os painéis indefinidamente. */
+.finora-shell-content {
+  width: 100%;
+  max-width: 92.5rem;
+  margin-inline: auto;
+}
+
+/* Diferencia o cartão visual sem acrescentar banco, titular, limite ou valores não confirmados. */
+.finora-card-illustration {
+  background: linear-gradient(120deg, #8660d4, #6633a8);
+}
+
+/* Mantém contraste legível em ações primárias bloqueadas sem esmaecer texto e fundo. */
+.finora-primary-disabled:disabled {
+  background-color: var(--color-finora-lavender);
+  color: var(--color-finora-brand);
+  opacity: 1;
+}
+
 /* Mantém a visão em uma coluna estreita e separa conteúdo e apoio operacional quando há largura. */
 .dashboard-overview-grid,
 .dashboard-overview-primary {

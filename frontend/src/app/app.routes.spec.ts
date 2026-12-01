@@ -5,9 +5,11 @@ import { provideRouter, Router } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import { vi } from 'vitest';
 import { AuthenticatedAreaPage } from './auth/area/authenticated-area';
+import { DashboardOverviewPage } from './auth/area/dashboard-overview-page';
 import { apiAuthInterceptor } from './auth/api-auth.interceptor';
 import { LoginPage } from './auth/login/login';
 import { SessionService } from './auth/session';
+import { HomePage } from './home/home';
 import { TransactionListPage } from './auth/area/transaction-list-page';
 import { InvestmentPortfolioPage } from './auth/area/investment-portfolio-page';
 import { InvestmentSimulationPage } from './auth/area/investment-simulation-page';
@@ -38,6 +40,33 @@ function emptyTransactionPage(): object {
       lastSuccessfulWindow: null,
       latestExecution: null,
     },
+  };
+}
+
+// Resumo vazio mantém o contrato da visão válido sem criar dados ou cobertura presumida.
+function emptyDashboardSummary(): object {
+  return {
+    filteredCount: 0,
+    countsByNature: [
+      { nature: 'Purchase', count: 0 },
+      { nature: 'Refund', count: 0 },
+      { nature: 'BillPayment', count: 0 },
+      { nature: 'Fee', count: 0 },
+      { nature: 'Adjustment', count: 0 },
+      { nature: 'Unknown', count: 0 },
+    ],
+    countsBySituation: [
+      { situation: 'Effective', count: 0 },
+      { situation: 'Pending', count: 0 },
+      { situation: 'FutureInstallment', count: 0 },
+      { situation: 'Unknown', count: 0 },
+    ],
+    coverage: {
+      lastSuccessfulImportAtUtc: null,
+      lastSuccessfulWindow: null,
+      latestExecution: null,
+    },
+    dateBasis: 'TransactionDate',
   };
 }
 
@@ -108,6 +137,24 @@ describe('Rotas da sessão no navegador', () => {
     backend.expectNone(() => true);
   });
 
+  // A home pública mostra a ação adequada à sessão e deixa consultas protegidas para as rotas.
+  it('oferece login ou visão geral na home sem iniciar chamadas financeiras', async () => {
+    const harness = await RouterTestingHarness.create();
+    await harness.navigateByUrl('/', HomePage);
+
+    expect(harness.routeNativeElement?.querySelector('a[href="/login"]')?.textContent).toContain(
+      'Entrar',
+    );
+    backend.expectNone(() => true);
+
+    startSession();
+    harness.fixture.detectChanges();
+    expect(
+      harness.routeNativeElement?.querySelector('a[href="/area/visao"]')?.textContent,
+    ).toContain('Abrir visão geral');
+    backend.expectNone(() => true);
+  });
+
   // A URL protegida direta redireciona visitantes ao login sem renderizar a área.
   it('redireciona para login ao abrir /area sem sessão local', async () => {
     const harness = await RouterTestingHarness.create();
@@ -115,9 +162,7 @@ describe('Rotas da sessão no navegador', () => {
 
     expect(TestBed.inject(Router).url).toBe('/login');
     expect(harness.routeNativeElement?.textContent).toContain('Entrar no Finora');
-    expect(harness.routeNativeElement?.textContent).not.toContain(
-      'Não há cartões disponíveis nos dados persistidos',
-    );
+    expect(harness.routeNativeElement?.textContent).not.toContain('Nenhum cartão nos dados persistidos');
     backend.expectNone(() => true);
   });
 
@@ -243,8 +288,8 @@ describe('Rotas da sessão no navegador', () => {
     harness.fixture.destroy();
   });
 
-  // Voltar entre as duas rotas protegidas não repete o POST de avaliação já enviado na entrada.
-  it('navega entre cartões e movimentos sem nova intenção de entrada', async () => {
+  // Visitar a visão e voltar aos cartões não repete o POST de entrada na mesma sessão.
+  it('navega entre cartões, movimentos e visão sem nova intenção de entrada', async () => {
     startSession();
     const harness = await RouterTestingHarness.create();
     await harness.navigateByUrl('/area', AuthenticatedAreaPage);
@@ -282,6 +327,15 @@ describe('Rotas da sessão no navegador', () => {
     categoriesRequest.flush([]);
     transactionsRequest.flush(emptyTransactionPage());
     recurrenceRequest.flush([]);
+
+    await harness.navigateByUrl('/area/visao', DashboardOverviewPage);
+    const dashboardRequest = backend.expectOne(`${API_BASE}/api/dashboard`);
+    expect(dashboardRequest.request.method).toBe('GET');
+    backend.expectNone(
+      (request) => request.method === 'POST' && request.url.toLowerCase().includes('/sync'),
+    );
+    dashboardRequest.flush(emptyDashboardSummary());
+
     await harness.navigateByUrl('/area', AuthenticatedAreaPage);
 
     const cardsRequest = backend.expectOne(`${API_BASE}/api/cards`);
@@ -348,7 +402,7 @@ describe('Rotas da sessão no navegador', () => {
 
     expect(TestBed.inject(Router).url).toBe('/area');
     expect(content).toContain('cartões e conexão');
-    expect(content).toContain('não há cartões disponíveis nos dados persistidos');
+    expect(content).toContain('nenhum cartão nos dados persistidos');
     expect(content).not.toMatch(/r\$\s*[\d.,]+|\b\d{1,3}(?:\.\d{3})*(?:,\d{2})\b/);
     expect(content).not.toMatch(/saldo|fatura|investimento|movimento/);
     backend.expectNone(() => true);

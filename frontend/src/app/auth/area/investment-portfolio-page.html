@@ -12,8 +12,8 @@
       Carteira de investimentos
     </h1>
     <p class="mt-4 max-w-3xl text-base leading-7 text-finora-muted">
-      Mantenha posições informadas manualmente. Valores e resumo vêm da sua carteira persistida;
-      esta tela não consulta corretoras, cotações ou movimentos do cartão.
+      Cadastre posições manualmente e consulte os valores e o resumo persistidos. Esta tela não
+      busca corretoras, cotações nem movimentos do cartão.
     </p>
   </header>
 
@@ -28,12 +28,16 @@
     </p>
   }
 
-  <!-- A releitura mantém juntos os totais conciliados e os valores atuais por classe. -->
+  <!-- O resumo persistido conserva a diferença simples e separa valores atuais por classe. -->
   <section
     aria-labelledby="investment-summary-title"
     class="rounded-finora-panel border border-finora-line bg-finora-surface p-5 sm:p-7"
   >
-    <h2 id="investment-summary-title" class="font-finora-display text-2xl font-bold tracking-tight">
+    <p class="text-sm font-semibold text-finora-brand">Resumo persistido</p>
+    <h2
+      id="investment-summary-title"
+      class="mt-1 font-finora-display text-2xl font-bold tracking-tight"
+    >
       Resumo da carteira
     </h2>
     <p class="mt-2 text-sm leading-6 text-finora-muted">
@@ -142,7 +146,7 @@
       aria-labelledby="investment-form-title"
       (submit)="submitInvestment($event)"
     >
-      <div class="sm:col-span-2">
+      <div>
         <label for="investment-name" class="mb-1 block text-sm font-semibold">Nome</label>
         <input
           id="investment-name"
@@ -158,7 +162,7 @@
         />
       </div>
 
-      <div class="sm:col-span-2">
+      <div>
         <label for="investment-class" class="mb-1 block text-sm font-semibold">Classe</label>
         <select
           id="investment-class"
@@ -220,11 +224,12 @@
         permitido. Os valores são enviados sem arredondamento.
       </p>
 
+      <!-- Mantém contraste do comando durante uma gravação sem permitir novo envio. -->
       <div class="flex flex-wrap gap-3 sm:col-span-2">
         <button
           type="submit"
           [disabled]="isSaving()"
-          class="inline-flex min-h-11 items-center justify-center rounded-finora-control bg-finora-brand px-5 py-3 text-sm font-semibold text-white transition hover:bg-finora-brand-hover outline-finora-brand focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 disabled:cursor-wait disabled:opacity-60"
+          class="finora-primary-disabled inline-flex min-h-11 items-center justify-center rounded-finora-control bg-finora-brand px-5 py-3 text-sm font-semibold text-white transition hover:bg-finora-brand-hover outline-finora-brand focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 disabled:cursor-wait"
         >
           @if (isSaving()) {
             Salvando…

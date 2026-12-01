@@ -236,11 +236,11 @@ describe('Página protegida de movimentos', () => {
     page.detectChanges();
 
     const rendered = page.nativeElement as HTMLElement;
-    const article = rendered.querySelector('article');
-    const itemText = article?.textContent ?? '';
+    const movementRow = rendered.querySelector('#movement-results-table tbody tr');
+    const itemText = movementRow?.textContent ?? '';
     const categoryFilter = rendered.querySelector<HTMLSelectElement>('#movement-category-filter');
 
-    expect(rendered.querySelectorAll('article')).toHaveLength(1);
+    expect(rendered.querySelectorAll('#movement-results-table tbody tr')).toHaveLength(1);
     expect(itemText).toContain('R$');
     expect(itemText).toContain('Cartão principal');
     expect(itemText).toContain('data original textual de origem');
@@ -258,7 +258,16 @@ describe('Página protegida de movimentos', () => {
     expect(rendered.textContent).toContain('cobertura Parcial');
     expect(rendered.textContent).toContain('Execução mais recente');
     expect(rendered.textContent).not.toContain('PRIVATE_CODE');
-    expect(rendered.querySelectorAll('canvas, svg, table')).toHaveLength(0);
+    expect(rendered.querySelectorAll('canvas, svg')).toHaveLength(0);
+    expect(rendered.querySelectorAll('#movement-results-table')).toHaveLength(1);
+    expect(rendered.querySelector('#movement-results-scroll')?.getAttribute('role')).toBe('region');
+    expect(rendered.querySelector('#movement-results-scroll')?.className).toContain(
+      'overflow-x-auto',
+    );
+    expect(rendered.querySelector('#movement-results-scroll')?.getAttribute('tabindex')).toBe('0');
+    expect(rendered.querySelector('#movement-results-table thead')?.textContent).toContain(
+      'Valor individual',
+    );
     expect(rendered.textContent).not.toMatch(/\b(?:saldo|soma|média|gráfico)\b/i);
   });
 
@@ -272,13 +281,13 @@ describe('Página protegida de movimentos', () => {
     page.detectChanges();
 
     const rendered = page.nativeElement as HTMLElement;
-    expect(rendered.querySelectorAll('article')).toHaveLength(1);
-    expect(rendered.querySelectorAll('ul')).toHaveLength(1);
+    expect(rendered.querySelectorAll('#movement-results-table tbody tr')).toHaveLength(1);
+    expect(rendered.querySelectorAll('table')).toHaveLength(1);
     expect(rendered.textContent).toContain('Sugestão: possível recorrência');
     expect(rendered.textContent).toContain('Ainda sem decisão do titular.');
     expect(rendered.textContent).toContain('Parcelamento informado pela origem (Pluggy)');
     expect(rendered.textContent).toContain('Parcela 1 de 12');
-    expect(rendered.textContent).toContain('Esses metadados não confirmam recorrência.');
+    expect(rendered.textContent).toContain('Esses metadados da origem não confirmam recorrência.');
     expect(rendered.textContent).not.toContain(SECOND_MOVEMENT_ID);
     expect(rendered.textContent).not.toContain(THIRD_MOVEMENT_ID);
 
@@ -352,20 +361,23 @@ describe('Página protegida de movimentos', () => {
     );
     page.detectChanges();
 
-    const articleText = rendered.querySelector('article')?.textContent ?? '';
-    expect(articleText).toContain('Decisão do titular: Compras independentes');
-    expect(articleText).toMatch(/R\$\s*17,25/);
-    expect(articleText).toContain('2026-11-24');
-    expect(articleText).toContain('Natureza');
-    expect(articleText).toContain('Efetivado');
-    expect(rendered.querySelectorAll('article')).toHaveLength(1);
-    expect(rendered.querySelectorAll('ul')).toHaveLength(1);
+    const movementRowText =
+      rendered.querySelector('#movement-results-table tbody tr')?.textContent ?? '';
+    expect(movementRowText).toContain('Decisão do titular: Compras independentes');
+    expect(movementRowText).toMatch(/R\$\s*17,25/);
+    expect(movementRowText).toContain('2026-11-24');
+    expect(movementRowText).toContain('Natureza');
+    expect(movementRowText).toContain('Efetivado');
+    expect(rendered.querySelectorAll('#movement-results-table tbody tr')).toHaveLength(1);
+    expect(rendered.querySelectorAll('table')).toHaveLength(1);
     // A decisão mantém os dados individuais visíveis sem criar qualquer apresentação agregada.
-    expect(articleText).toContain('Compra de teste sintético');
-    expect(articleText).toContain('data original textual de origem');
-    expect(articleText).toContain('Valor individual e moeda');
-    expect(articleText).not.toMatch(/\b(?:soma|média|total monetário|gastos totais)\b/i);
-    expect(rendered.querySelectorAll('canvas, svg, table')).toHaveLength(0);
+    expect(movementRowText).toContain('Compra de teste sintético');
+    expect(movementRowText).toContain('data original textual de origem');
+    expect(rendered.querySelector('#movement-results-table thead')?.textContent).toContain(
+      'Valor individual',
+    );
+    expect(movementRowText).not.toMatch(/\b(?:soma|média|total monetário|gastos totais)\b/i);
+    expect(rendered.querySelectorAll('canvas, svg')).toHaveLength(0);
   });
 
   // Falhas de leitura, avaliação e escrita são sanitizadas, com retry explícito e snapshot anterior preservado.
@@ -478,9 +490,9 @@ describe('Página protegida de movimentos', () => {
     nextPageRequest.flush(pageResponse([], { page: 2, filteredCount: 31 }));
     page.detectChanges();
 
-    expect(rendered.textContent).toContain('Não há movimentos nesta página');
+    expect(rendered.textContent).toContain('Nenhum movimento nesta página');
     expect(rendered.textContent).toContain('conjunto filtrado contém 31 movimentos');
-    expect(rendered.textContent).not.toContain('Não há movimentos persistidos para esta consulta');
+    expect(rendered.textContent).not.toContain('Nenhum movimento para esta consulta');
     expect(
       rendered.querySelector('button[aria-label="Página anterior"]')?.hasAttribute('disabled'),
     ).toBe(false);
@@ -619,7 +631,7 @@ describe('Página protegida de movimentos', () => {
     const rendered = page.nativeElement as HTMLElement;
     expect(rendered.textContent).toContain('Não foi possível conectar à API');
     expect(rendered.textContent).toContain('resposta confirmada anterior');
-    expect(rendered.querySelectorAll('article')).toHaveLength(1);
+    expect(rendered.querySelectorAll('#movement-results-table tbody tr')).toHaveLength(1);
     backend.expectNone((request) => request.url === TRANSACTIONS_URL);
 
     rendered
@@ -630,8 +642,8 @@ describe('Página protegida de movimentos', () => {
     retryRequest.flush(pageResponse([], { filteredCount: 0 }));
     page.detectChanges();
 
-    expect(rendered.querySelectorAll('article')).toHaveLength(0);
-    expect(rendered.textContent).toContain('Não há movimentos persistidos para esta consulta');
+    expect(rendered.querySelectorAll('#movement-results-table tbody tr')).toHaveLength(0);
+    expect(rendered.textContent).toContain('Nenhum movimento para esta consulta');
     expect(rendered.textContent).toContain('Cobertura desconhecida');
     expect(rendered.textContent).toContain('não confirma ausência de movimentos na origem');
   });
@@ -761,7 +773,9 @@ describe('Página protegida de movimentos', () => {
       Array.from(editor?.options ?? []).map((option) => option.textContent?.trim()),
     ).not.toContain('Sem categoria');
     expect(editor?.disabled).toBe(true);
-    expect(rendered.textContent).toContain('Não foi possível carregar todas as opções de filtro');
+    expect(rendered.textContent).toContain(
+      'Não foi possível carregar todas as opções. Ainda é possível consultar sem elas.',
+    );
   });
 
   // O PATCH de observação envia somente o campo editado, aceita 500 caracteres e relê fatos atuais.
@@ -877,8 +891,8 @@ describe('Página protegida de movimentos', () => {
     rereadRequest.flush(pageResponse([], { filteredCount: 0 }));
     page.detectChanges();
 
-    expect(rendered.querySelectorAll('article')).toHaveLength(0);
-    expect(rendered.textContent).toContain('Não há movimentos persistidos para esta consulta');
+    expect(rendered.querySelectorAll('#movement-results-table tbody tr')).toHaveLength(0);
+    expect(rendered.textContent).toContain('Nenhum movimento para esta consulta');
     expect(rendered.textContent).toContain('0 movimentos no conjunto filtrado');
   });
 
@@ -1042,9 +1056,12 @@ describe('Página protegida de movimentos', () => {
         HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | HTMLButtonElement
       >('input, select, textarea, button'),
     ).filter((control) => !control.disabled);
-    const article = rendered.querySelector('article');
-    const title = article?.querySelector('h3');
-    const noteValue = article?.querySelector('dd.whitespace-pre-wrap');
+    const movementRow = rendered.querySelector<HTMLTableRowElement>(
+      '#movement-results-table tbody tr',
+    );
+    const title = movementRow?.querySelector('th[scope="row"]');
+    const noteValue = movementRow?.querySelector('dd.whitespace-pre-wrap');
+    const scrollRegion = rendered.querySelector<HTMLElement>('#movement-results-scroll');
     const recurrenceDecision = rendered.querySelector<HTMLSelectElement>(
       `#recurrence-decision-${RECURRENCE_CANDIDATE_ID}`,
     );
@@ -1052,7 +1069,9 @@ describe('Página protegida de movimentos', () => {
     expect(rendered.querySelector('h1')?.textContent).toContain('Movimentos');
     expect(form?.className).toContain('sm:grid-cols-2');
     expect(form?.className).toContain('lg:grid-cols-3');
-    expect(article?.querySelector('dl')?.className).toContain('min-w-0');
+    expect(movementRow?.className).toContain('align-top');
+    expect(scrollRegion?.className).toContain('overflow-x-auto');
+    expect(scrollRegion?.getAttribute('aria-describedby')).toBe('movement-table-help');
     expect(title?.className).toContain('break-words');
     expect(noteValue?.textContent).toContain(note);
     expect(title?.textContent).toContain(description);
@@ -1062,7 +1081,7 @@ describe('Página protegida de movimentos', () => {
     expect(
       rendered.querySelector(`#recurrence-decision-help-${RECURRENCE_CANDIDATE_ID}`)?.textContent,
     ).toContain('corrigível');
-    expect(article?.className).not.toMatch(/overflow-hidden|truncate|line-clamp|whitespace-nowrap/);
+    expect(title?.className).not.toMatch(/overflow-hidden|truncate|line-clamp|whitespace-nowrap/);
 
     for (const control of controls) {
       const label = control.id
@@ -1082,6 +1101,9 @@ describe('Página protegida de movimentos', () => {
       control.focus();
       expect(document.activeElement).toBe(control);
     }
+
+    scrollRegion?.focus();
+    expect(document.activeElement).toBe(scrollRegion);
 
     form?.requestSubmit();
     const keyboardSubmitRequest = expectTransactionRequest();

@@ -108,8 +108,8 @@ describe('Área protegida de cartões e conexão', () => {
     onEntry.flush({ decision: 'not_required' });
     fixture!.detectChanges();
 
-    expect(root.textContent).toContain('Não há cartões disponíveis nos dados persistidos');
-    expect(root.textContent).toContain('não confirma ausência de cartões na origem');
+    expect(root.textContent).toContain('Nenhum cartão nos dados persistidos');
+    expect(root.textContent).toContain('não confirma ausência na origem');
     expect(root.textContent).toContain('Desconhecida');
     expect(root.textContent).toContain('Não disponível');
     expect(root.textContent).not.toMatch(/R\$\s*[\d.,]+|saldo do mês|gasto total|limite disponível/i);
@@ -151,6 +151,8 @@ describe('Área protegida de cartões e conexão', () => {
     expect(root.textContent).not.toContain('synthetic-external-card');
     expect(root.textContent).not.toContain('5000');
     expect(root.textContent).not.toMatch(/R\$\s*[\d.,]+|limite|disponível para gasto/i);
+    expect(root.textContent).not.toMatch(/\bbanco\b|\btitular\b|vencimento/i);
+    expect(root.querySelectorAll('li.finora-card-illustration')).toHaveLength(2);
   });
 
   // Falhas mostram mensagem fixa e mantêm o último cartão confirmado em vez de apagar ou inventar dados.
@@ -190,7 +192,10 @@ describe('Área protegida de cartões e conexão', () => {
     const root = mountArea();
     backend.expectOne(CARDS_URL).flush([]);
     backend.expectOne(SYNC_STATE_URL).flush(syncStateResponse());
-    backend.expectOne(ON_ENTRY_URL).flush({ syncRunId: SYNC_RUN_ID });
+    backend.expectOne(ON_ENTRY_URL).flush(
+      { syncRunId: SYNC_RUN_ID },
+      { status: 202, statusText: 'Accepted' },
+    );
     TestBed.tick();
     fixture!.detectChanges();
 
@@ -216,7 +221,7 @@ describe('Área protegida de cartões e conexão', () => {
     const root = mountArea();
     flushInitialPage();
     const manualButton = Array.from(root.querySelectorAll('button')).find((button) =>
-      button.textContent?.includes('Solicitar atualização manual'),
+      button.textContent?.includes('Atualizar dados disponíveis'),
     ) as HTMLButtonElement;
 
     expect(manualButton.disabled).toBe(false);
@@ -232,7 +237,10 @@ describe('Área protegida de cartões e conexão', () => {
     fixture!.componentInstance.requestManualUpdate();
     backend.expectNone(MANUAL_URL);
 
-    manualRequest.flush({ syncRunId: SYNC_RUN_ID });
+    manualRequest.flush(
+      { syncRunId: SYNC_RUN_ID },
+      { status: 202, statusText: 'Accepted' },
+    );
     TestBed.tick();
     fixture!.detectChanges();
     const runRequest = backend.expectOne(SYNC_RUN_URL);
@@ -257,7 +265,7 @@ describe('Área protegida de cartões e conexão', () => {
     const root = mountArea();
     flushInitialPage();
     const manualButton = Array.from(root.querySelectorAll('button')).find((button) =>
-      button.textContent?.includes('Solicitar atualização manual'),
+      button.textContent?.includes('Atualizar dados disponíveis'),
     ) as HTMLButtonElement;
     manualButton.click();
     fixture!.detectChanges();
@@ -301,7 +309,7 @@ describe('Área protegida de cartões e conexão', () => {
 
     expect(root.textContent).toContain('Renove o acesso no provedor');
     const manualButton = Array.from(root.querySelectorAll('button')).find((button) =>
-      button.textContent?.includes('Solicitar atualização manual'),
+      button.textContent?.includes('Atualizar dados disponíveis'),
     ) as HTMLButtonElement;
     expect(manualButton.disabled).toBe(false);
     manualButton.click();
@@ -332,7 +340,7 @@ describe('Área protegida de cartões e conexão', () => {
     const root = mountArea();
     flushInitialPage();
     const manualButton = Array.from(root.querySelectorAll('button')).find((button) =>
-      button.textContent?.includes('Solicitar atualização manual'),
+      button.textContent?.includes('Atualizar dados disponíveis'),
     ) as HTMLButtonElement;
     manualButton.click();
     fixture!.detectChanges();
@@ -384,7 +392,7 @@ describe('Área protegida de cartões e conexão', () => {
     const root = mountArea();
     flushInitialPage();
     const manualButton = Array.from(root.querySelectorAll('button')).find((button) =>
-      button.textContent?.includes('Solicitar atualização manual'),
+      button.textContent?.includes('Atualizar dados disponíveis'),
     ) as HTMLButtonElement;
     manualButton.click();
     fixture!.detectChanges();

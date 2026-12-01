@@ -119,6 +119,10 @@ describe('Página do simulador de aportes', () => {
     const root = fixture.nativeElement as HTMLElement;
 
     expect(root.querySelector('h1')?.textContent).toContain('Simulador de aportes');
+    expect(root.textContent).toContain(
+      'Os campos iniciais são exemplos, não dados da sua carteira',
+    );
+    expect(root.textContent).toContain('Projeção confirmada');
     expect(root.querySelector<HTMLInputElement>('#simulation-initial-amount')?.value).toBe(
       '10000.00',
     );

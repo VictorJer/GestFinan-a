@@ -11,8 +11,8 @@
       Simulador de aportes
     </h1>
     <p class="mt-4 max-w-3xl text-base leading-7 text-finora-muted">
-      Explore uma projeção nominal baseada nos valores informados. Os exemplos iniciais não são
-      dados da sua carteira e podem ser substituídos a qualquer momento.
+      Explore uma projeção nominal com os valores informados. Os campos iniciais são exemplos, não
+      dados da sua carteira, e podem ser substituídos.
     </p>
   </header>
 
@@ -205,13 +205,13 @@
     </div>
   </section>
 
-  <!-- Estados do backend nunca reaproveitam a última resposta para entradas novas ou inválidas. -->
+  <!-- O resultado confirmado é nominal; entradas novas ou inválidas não reaproveitam a resposta anterior. -->
   <section
     aria-labelledby="simulation-result-title"
     class="min-w-0 rounded-finora-panel border border-finora-line bg-finora-surface p-5 sm:p-7"
   >
     <div>
-      <p class="text-sm font-semibold text-finora-brand">Resultado do servidor</p>
+      <p class="text-sm font-semibold text-finora-brand">Projeção confirmada</p>
       <h2
         id="simulation-result-title"
         class="mt-1 font-finora-display text-2xl font-bold tracking-tight"
@@ -368,11 +368,12 @@
           </div>
         </details>
 
+        <!-- Mantém o estado de limite legível sem reduzir opacidade do rótulo desabilitado. -->
         <div class="mt-5 flex flex-wrap items-center gap-3">
           <button
             type="button"
             [disabled]="savedScenarios().length >= 5"
-            class="inline-flex min-h-11 items-center justify-center rounded-finora-control bg-finora-brand px-5 py-3 text-sm font-semibold text-white transition hover:bg-finora-brand-hover outline-finora-brand focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-60"
+            class="finora-primary-disabled inline-flex min-h-11 items-center justify-center rounded-finora-control bg-finora-brand px-5 py-3 text-sm font-semibold text-white transition hover:bg-finora-brand-hover outline-finora-brand focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 disabled:cursor-not-allowed"
             (click)="saveCurrentScenario()"
           >
             Guardar este cenário

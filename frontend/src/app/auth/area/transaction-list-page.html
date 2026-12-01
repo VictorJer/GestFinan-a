@@ -1,4 +1,4 @@
-<!-- Mantém a lista descritiva protegida, sem criar totais ou transformar a consulta em sincronização. -->
+<!-- Mantém valores individuais e organização pessoal separados de totalização e sincronização. -->
 <section aria-labelledby="transaction-list-title" class="space-y-6">
   <header
     class="rounded-finora-panel border border-finora-line bg-finora-surface px-6 py-8 sm:px-10 sm:py-10"
@@ -11,8 +11,8 @@
       Movimentos
     </h1>
     <p class="mt-4 max-w-3xl text-base leading-7 text-finora-muted">
-      Consulte movimentos persistidos da sua sessão. Datas, situação e cobertura são apresentadas
-      separadamente; valores permanecem individuais e não representam um total.
+      Consulte movimentos persistidos e organize categorias e observações. Cada valor é individual;
+      datas, natureza, situação e cobertura permanecem distintas.
     </p>
   </header>
 
@@ -46,7 +46,7 @@
 
       <div>
         <label for="movement-category-filter" class="mb-1 block text-sm font-semibold"
-          >Categoria atribuída</label
+          >Categoria</label
         >
         <select
           id="movement-category-filter"
@@ -137,7 +137,7 @@
         id="movement-search-help"
         class="text-xs leading-5 text-finora-muted sm:col-span-2 lg:col-span-3"
       >
-        Busca literal de até 200 caracteres; símbolos como % e _ não são curinga.
+        Busca literal de até 200 caracteres; % e _ não são curingas.
       </p>
 
       @if (state().validationMessage; as validationMessage) {
@@ -154,10 +154,7 @@
           class="flex flex-wrap items-center justify-between gap-3 rounded-finora-control border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-950 sm:col-span-2 lg:col-span-3"
           role="alert"
         >
-          <p>
-            Não foi possível carregar todas as opções de filtro. A consulta continua disponível sem
-            essas opções.
-          </p>
+          <p>Não foi possível carregar todas as opções. Ainda é possível consultar sem elas.</p>
           <button
             type="button"
             class="min-h-11 rounded-finora-control px-3 font-semibold underline underline-offset-4 outline-finora-brand focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2"
@@ -189,12 +186,11 @@
       Categorias pessoais
     </h2>
     <p class="mt-2 max-w-3xl text-sm leading-6 text-finora-muted">
-      Crie uma categoria pelo nome. Ela só ficará disponível para os movimentos após a confirmação
-      da API.
+      Crie uma categoria pelo nome. Ela ficará disponível após a confirmação.
     </p>
     @if (categoriesStatus() === 'loading') {
       <p class="mt-3 text-sm text-finora-muted" role="status" aria-live="polite">
-        Carregando o catálogo de categorias antes de habilitar a criação…
+        Carregando categorias antes de habilitar a criação…
       </p>
     }
     <form
@@ -250,7 +246,7 @@
           id="movement-results-title"
           class="mt-1 font-finora-display text-2xl font-bold tracking-tight"
         >
-          Resultado da consulta
+          Movimentos encontrados
         </h2>
       </div>
       <div class="flex flex-wrap items-center gap-3">
@@ -291,14 +287,14 @@
       </div>
     </div>
 
-    <!-- O arquivo cobre todas as páginas dos filtros aplicados, sem alegar histórico bancário integral. -->
+    <!-- A exportação usa todos os resultados filtrados e não afirma cobertura integral da origem. -->
     <p id="transaction-export-help" class="mb-4 text-sm leading-6 text-finora-muted">
-      O CSV usa os filtros aplicados, independentemente da página atual. Uma seleção vazia produz
-      apenas o cabeçalho e não confirma ausência de movimentos na origem nem cobertura integral.
+      O CSV inclui todos os resultados dos filtros aplicados. Uma seleção vazia gera apenas o
+      cabeçalho e não confirma histórico completo na origem.
     </p>
     @if (exportDownload().status === 'loading') {
       <p class="mb-4 text-sm text-finora-muted" role="status" aria-live="polite">
-        Preparando o CSV da seleção aplicada…
+        Preparando o CSV…
       </p>
     }
     @if (exportDownload().status === 'downloaded') {
@@ -354,7 +350,7 @@
       </div>
     }
 
-    <!-- A avaliação é explícita; as decisões aparecem associadas aos movimentos desta mesma lista. -->
+    <!-- A avaliação é explícita; cada sugestão permanece junto ao movimento relacionado. -->
     <section
       aria-labelledby="recurrence-review-title"
       class="mb-5 rounded-finora-control border border-finora-line bg-finora-bg p-4 sm:p-5"
@@ -363,8 +359,8 @@
         <div>
           <h3 id="recurrence-review-title" class="font-semibold">Revisão de recorrência</h3>
           <p id="recurrence-review-help" class="mt-1 max-w-3xl text-sm leading-6 text-finora-muted">
-            Uma sugestão é apenas um padrão possível observado; escolha ou corrija sua interpretação
-            junto ao movimento relacionado. A avaliação não altera os movimentos nem calcula totais.
+            Revise cada padrão possível na linha do movimento relacionado. A escolha é corrigível e
+            não altera os dados de origem.
           </p>
         </div>
         <button
@@ -375,16 +371,14 @@
           (click)="evaluateRecurrences()"
         >
           {{
-            recurrence().evaluationStatus === 'evaluating'
-              ? 'Avaliando…'
-              : 'Avaliar possíveis recorrências'
+            recurrence().evaluationStatus === 'evaluating' ? 'Avaliando…' : 'Revisar recorrências'
           }}
         </button>
       </div>
 
       @if (recurrence().candidatesStatus === 'loading') {
         <p class="mt-3 text-sm text-finora-muted" role="status" aria-live="polite">
-          Carregando sugestões registradas…
+          Carregando sugestões…
         </p>
       }
       @if (recurrence().candidatesStatus === 'error') {
@@ -407,7 +401,7 @@
       }
       @if (recurrence().evaluationStatus === 'evaluating') {
         <p class="mt-3 text-sm text-finora-muted" role="status" aria-live="polite">
-          Reavaliando os movimentos persistidos da sessão…
+          Reavaliando movimentos…
         </p>
       }
       @if (recurrence().evaluationStatus === 'error') {
@@ -427,13 +421,13 @@
       }
       @if (recurrence().candidatesStatus === 'loaded' && recurrence().candidates.length === 0) {
         <p class="mt-3 text-sm leading-6 text-finora-muted" role="status">
-          Nenhuma sugestão registrada para esta sessão. A lista de movimentos permanece inalterada.
+          Nenhuma sugestão para esta sessão. Os movimentos permanecem inalterados.
         </p>
       }
       @if (recurrence().candidatesStatus === 'loaded' && recurrence().candidates.length > 0) {
         <p class="mt-3 text-sm leading-6 text-finora-muted">
-          A revisão de cada candidato fica junto ao primeiro movimento relacionado visível nesta
-          página; use filtros ou paginação para localizar outros movimentos relacionados.
+          Cada revisão aparece junto ao primeiro movimento relacionado nesta página. Use filtros ou
+          páginas para encontrar outros.
         </p>
       }
     </section>
@@ -445,167 +439,116 @@
             class="rounded-finora-control border border-finora-line bg-finora-bg px-4 py-4 text-sm leading-6 text-finora-muted"
             role="status"
           >
-            Não há movimentos persistidos para esta consulta. Isso não confirma ausência de
-            movimentos na origem nem gasto zero.
+            Nenhum movimento para esta consulta. Isso não confirma ausência na origem.
           </p>
         } @else {
           <p
             class="rounded-finora-control border border-finora-line bg-finora-bg px-4 py-4 text-sm leading-6 text-finora-muted"
             role="status"
           >
-            Não há movimentos nesta página. O conjunto filtrado contém
+            Nenhum movimento nesta página. O conjunto filtrado contém
             {{ snapshot.response.filteredCount }} movimentos; volte a uma página anterior.
           </p>
         }
       } @else {
-        <!-- Cada cartão descreve um movimento; nenhum campo é somado, convertido em agregado ou preenchido com zero. -->
-        <ul class="space-y-4">
-          @for (movement of snapshot.response.items; track movement.id) {
-            <li>
-              <article
-                class="min-w-0 rounded-finora-control border border-finora-line bg-finora-bg p-4 sm:p-5"
-              >
-                <h3 class="break-words text-lg font-semibold">{{ movement.description }}</h3>
-                <!-- A revisão usa IDs internos para associação e mantém as escolhas junto ao movimento. -->
-                @for (
-                  review of recurrenceCandidatesForMovement(movement.id);
-                  track review.candidate.candidateId
-                ) {
-                  <section
-                    class="mt-4 rounded-finora-control border border-finora-line bg-white p-4"
-                    [attr.aria-labelledby]="
-                      'recurrence-candidate-title-' + review.candidate.candidateId
-                    "
-                  >
-                    <h4
-                      id="recurrence-candidate-title-{{ review.candidate.candidateId }}"
-                      class="font-semibold"
-                    >
-                      {{ recurrenceCandidateHeading(review) }}
-                    </h4>
-                    <p class="mt-2 text-sm leading-6 text-finora-muted">
-                      Política {{ review.candidate.policyVersion }}; candidato ligado a três
-                      movimentos observados. A sugestão não confirma uma assinatura ou parcela.
+        <!-- A região focável permite alcançar a rolagem horizontal sem ocultar colunas no mobile. -->
+        <p id="movement-table-help" class="mb-3 text-sm leading-6 text-finora-muted">
+          Cada linha representa um movimento e seu valor individual. Em telas estreitas, percorra a
+          tabela horizontalmente; filtros e ações permanecem disponíveis na ordem de leitura.
+        </p>
+        <div
+          id="movement-results-scroll"
+          class="overflow-x-auto rounded-finora-control border border-finora-line focus-visible:outline-finora-brand focus-visible:outline-3 focus-visible:outline-offset-2"
+          role="region"
+          aria-label="Tabela de movimentos"
+          aria-describedby="movement-table-help"
+          tabindex="0"
+        >
+          <table
+            id="movement-results-table"
+            class="w-full min-w-[1500px] border-collapse text-left text-sm"
+          >
+            <caption class="sr-only">
+              Movimentos individuais, com datas, valores, classificação e opções de organização
+            </caption>
+            <thead class="bg-finora-bg text-finora-muted">
+              <tr>
+                <th scope="col" class="min-w-64 px-4 py-3 font-semibold">Movimento e datas</th>
+                <th scope="col" class="min-w-40 px-4 py-3 font-semibold">Cartão</th>
+                <th scope="col" class="min-w-36 px-4 py-3 text-right font-semibold">
+                  Valor individual
+                </th>
+                <th scope="col" class="min-w-44 px-4 py-3 font-semibold">Natureza e situação</th>
+                <th scope="col" class="min-w-44 px-4 py-3 font-semibold">
+                  Parcelamento informado pela origem (Pluggy)
+                </th>
+                <th scope="col" class="min-w-60 px-4 py-3 font-semibold">Categoria</th>
+                <th scope="col" class="min-w-64 px-4 py-3 font-semibold">Observação</th>
+                <th scope="col" class="min-w-72 px-4 py-3 font-semibold">Recorrência</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-finora-line">
+              @for (movement of snapshot.response.items; track movement.id) {
+                <tr class="align-top">
+                  <!-- Datas de origem e técnicas permanecem explícitas, sem substituir uma pela outra. -->
+                  <th scope="row" class="max-w-80 break-words px-4 py-4 text-left font-normal">
+                    <span class="block text-base font-semibold">{{ movement.description }}</span>
+                    <dl class="mt-3 space-y-2 text-sm">
+                      <div>
+                        <dt class="text-finora-muted">Data original informada</dt>
+                        <dd class="mt-1">{{ movement.originalDate }}</dd>
+                      </div>
+                      <div>
+                        <dt class="text-finora-muted">Dia técnico usado nos filtros</dt>
+                        <dd class="mt-1">{{ movement.transactionDate ?? 'Não informado' }}</dd>
+                      </div>
+                      @if (movement.dateReason !== null) {
+                        <div>
+                          <dt class="text-finora-muted">Motivo da data técnica</dt>
+                          <dd class="mt-1">{{ reasonLabel(movement.dateReason) }}</dd>
+                        </div>
+                      }
+                    </dl>
+                  </th>
+                  <td class="break-words px-4 py-4">{{ movementCardLabel(movement.cardId) }}</td>
+                  <!-- A célula contém somente o valor retornado para este movimento, sem totalização. -->
+                  <td class="whitespace-nowrap px-4 py-4 text-right font-semibold tabular-nums">
+                    {{ amountLabel(movement) }}
+                  </td>
+                  <td class="px-4 py-4">
+                    <dl class="space-y-3">
+                      <div>
+                        <dt class="text-sm text-finora-muted">Natureza</dt>
+                        <dd class="mt-1">{{ natureLabel(movement.nature) }}</dd>
+                      </div>
+                      @if (movement.natureReason !== null) {
+                        <div>
+                          <dt class="text-sm text-finora-muted">Motivo da natureza</dt>
+                          <dd class="mt-1">{{ reasonLabel(movement.natureReason) }}</dd>
+                        </div>
+                      }
+                      <div>
+                        <dt class="text-sm text-finora-muted">Situação</dt>
+                        <dd class="mt-1">{{ situationLabel(movement.situation) }}</dd>
+                      </div>
+                      @if (movement.situationReason !== null) {
+                        <div>
+                          <dt class="text-sm text-finora-muted">Motivo da situação</dt>
+                          <dd class="mt-1">{{ reasonLabel(movement.situationReason) }}</dd>
+                        </div>
+                      }
+                    </dl>
+                  </td>
+                  <td class="px-4 py-4">
+                    <p>{{ installmentLabel(movement) }}</p>
+                    <p class="mt-2 text-sm leading-5 text-finora-muted">
+                      Esses metadados da origem não confirmam recorrência.
                     </p>
-                    @if (review.candidate.decision !== null) {
-                      <p class="mt-2 text-sm leading-6">
-                        Decisão do titular:
-                        <strong>{{ recurrenceDecisionLabel(review.candidate.decision) }}</strong>
-                      </p>
-                    } @else {
-                      <p class="mt-2 text-sm leading-6">Ainda sem decisão do titular.</p>
-                    }
-                    <label
-                      for="recurrence-decision-{{ review.candidate.candidateId }}"
-                      class="mt-3 block text-sm font-semibold"
-                    >
-                      Sua interpretação do padrão
-                    </label>
-                    <select
-                      id="recurrence-decision-{{ review.candidate.candidateId }}"
-                      [value]="review.selectedDecision"
-                      [disabled]="review.decisionStatus === 'saving'"
-                      [attr.aria-describedby]="
-                        'recurrence-decision-help-' + review.candidate.candidateId
-                      "
-                      (change)="updateRecurrenceDecision(review.candidate.candidateId, $event)"
-                      class="mt-1 min-h-11 w-full rounded-finora-control border border-finora-line bg-white px-3 py-2 outline-finora-brand focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                      <option value="">Selecione uma interpretação</option>
-                      <option value="Subscription">Assinatura</option>
-                      <option value="Installment">Parcelamento</option>
-                      <option value="IndependentPurchases">Compras independentes</option>
-                      <option value="Rejected">Rejeitar padrão</option>
-                    </select>
-                    <p
-                      id="recurrence-decision-help-{{ review.candidate.candidateId }}"
-                      class="mt-1 text-xs leading-5 text-finora-muted"
-                    >
-                      A escolha é corrigível e não altera natureza, situação ou dados da transação.
-                    </p>
-                    @if (review.decisionMessage; as decisionMessage) {
-                      <p
-                        class="mt-2 text-sm leading-6"
-                        [attr.role]="review.decisionStatus === 'error' ? 'alert' : 'status'"
-                        aria-live="polite"
-                      >
-                        {{ decisionMessage }}
-                      </p>
-                    }
-                    <button
-                      type="button"
-                      [attr.aria-describedby]="
-                        'recurrence-candidate-title-' + review.candidate.candidateId
-                      "
-                      [disabled]="!canSaveRecurrenceDecision(review)"
-                      (click)="saveRecurrenceDecision(review.candidate.candidateId)"
-                      class="mt-2 min-h-11 rounded-finora-control border border-finora-line bg-white px-4 py-2 text-sm font-semibold outline-finora-brand focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      {{
-                        review.decisionStatus === 'saving'
-                          ? 'Salvando…'
-                          : recurrenceDecisionButtonLabel(review)
-                      }}
-                    </button>
-                  </section>
-                }
-                <dl class="mt-4 grid min-w-0 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                  <div class="min-w-0">
-                    <dt class="text-sm text-finora-muted">Cartão</dt>
-                    <dd class="mt-1 break-words">{{ movementCardLabel(movement.cardId) }}</dd>
-                  </div>
-                  <div class="min-w-0">
-                    <dt class="text-sm text-finora-muted">Valor individual e moeda</dt>
-                    <dd class="mt-1 break-words font-semibold">{{ amountLabel(movement) }}</dd>
-                  </div>
-                  <div class="min-w-0">
-                    <dt class="text-sm text-finora-muted">Data original informada</dt>
-                    <dd class="mt-1 break-words">{{ movement.originalDate }}</dd>
-                  </div>
-                  <div class="min-w-0">
-                    <dt class="text-sm text-finora-muted">Dia técnico usado nos filtros</dt>
-                    <dd class="mt-1 break-words">
-                      {{ movement.transactionDate ?? 'Não informado' }}
-                    </dd>
-                  </div>
-                  <div class="min-w-0">
-                    <dt class="text-sm text-finora-muted">Natureza</dt>
-                    <dd class="mt-1 break-words">{{ natureLabel(movement.nature) }}</dd>
-                  </div>
-                  @if (movement.natureReason !== null) {
-                    <div class="min-w-0">
-                      <dt class="text-sm text-finora-muted">Motivo da natureza</dt>
-                      <dd class="mt-1 break-words">{{ reasonLabel(movement.natureReason) }}</dd>
-                    </div>
-                  }
-                  <div class="min-w-0">
-                    <dt class="text-sm text-finora-muted">Situação</dt>
-                    <dd class="mt-1 break-words">{{ situationLabel(movement.situation) }}</dd>
-                  </div>
-                  @if (movement.situationReason !== null) {
-                    <div class="min-w-0">
-                      <dt class="text-sm text-finora-muted">Motivo da situação</dt>
-                      <dd class="mt-1 break-words">{{ reasonLabel(movement.situationReason) }}</dd>
-                    </div>
-                  }
-                  @if (movement.dateReason !== null) {
-                    <div class="min-w-0">
-                      <dt class="text-sm text-finora-muted">Motivo da data técnica</dt>
-                      <dd class="mt-1 break-words">{{ reasonLabel(movement.dateReason) }}</dd>
-                    </div>
-                  }
-                  <div class="min-w-0">
-                    <dt class="text-sm text-finora-muted">
-                      Parcelamento informado pela origem (Pluggy)
-                    </dt>
-                    <dd class="mt-1 break-words">
-                      {{ installmentLabel(movement) }}. Esses metadados não confirmam recorrência.
-                    </dd>
-                  </div>
-                  <div class="min-w-0">
-                    <dt class="text-sm text-finora-muted">Categoria confirmada</dt>
-                    <dd class="mt-1 break-words">{{ movementCategoryLabel(movement) }}</dd>
-                    <!-- A opção nula só existe quando a resposta do catálogo a fornece explicitamente. -->
+                  </td>
+                  <!-- O seletor preserva a confirmação atual e só oferece categorias recebidas do catálogo. -->
+                  <td class="px-4 py-4">
+                    <p class="text-sm text-finora-muted">Categoria confirmada</p>
+                    <p class="mt-1 break-words">{{ movementCategoryLabel(movement) }}</p>
                     <label
                       for="movement-category-editor-{{ movement.id }}"
                       class="mt-3 block text-sm font-semibold"
@@ -647,13 +590,15 @@
                     >
                       Salvar categoria
                     </button>
-                  </div>
-                  <div class="min-w-0 sm:col-span-2 lg:col-span-3">
-                    <dt class="text-sm text-finora-muted">Observação</dt>
-                    <dd class="mt-1 break-words whitespace-pre-wrap">
-                      {{ movementNoteLabel(movement) || 'Sem observação' }}
-                    </dd>
-                    <!-- A área de texto preserva conteúdo simples, limite do contrato e limpeza explícita. -->
+                  </td>
+                  <!-- Observação persistida e rascunho continuam distintos até a confirmação da API. -->
+                  <td class="px-4 py-4">
+                    <dl>
+                      <dt class="text-sm text-finora-muted">Observação salva</dt>
+                      <dd class="mt-1 break-words whitespace-pre-wrap">
+                        {{ movementNoteLabel(movement) || 'Sem observação' }}
+                      </dd>
+                    </dl>
                     <label
                       for="movement-note-editor-{{ movement.id }}"
                       class="mt-3 block text-sm font-semibold"
@@ -695,14 +640,107 @@
                     >
                       Salvar observação
                     </button>
-                  </div>
-                </dl>
-              </article>
-            </li>
-          }
-        </ul>
+                  </td>
+                  <!-- Sugestões e decisões permanecem associadas ao primeiro movimento visível. -->
+                  <td class="px-4 py-4">
+                    @for (
+                      review of recurrenceCandidatesForMovement(movement.id);
+                      track review.candidate.candidateId
+                    ) {
+                      <section
+                        class="rounded-finora-control border border-finora-line bg-finora-bg p-3 [&+section]:mt-3"
+                        [attr.aria-labelledby]="
+                          'recurrence-candidate-title-' + review.candidate.candidateId
+                        "
+                      >
+                        <h3
+                          id="recurrence-candidate-title-{{ review.candidate.candidateId }}"
+                          class="font-semibold"
+                        >
+                          {{ recurrenceCandidateHeading(review) }}
+                        </h3>
+                        <p class="mt-2 text-sm leading-5 text-finora-muted">
+                          Política {{ review.candidate.policyVersion }}; candidato ligado a três
+                          movimentos observados. A sugestão não confirma uma assinatura ou parcela.
+                        </p>
+                        @if (review.candidate.decision !== null) {
+                          <p class="mt-2 text-sm leading-5">
+                            Decisão do titular:
+                            <strong>{{
+                              recurrenceDecisionLabel(review.candidate.decision)
+                            }}</strong>
+                          </p>
+                        } @else {
+                          <p class="mt-2 text-sm leading-5">Ainda sem decisão do titular.</p>
+                        }
+                        <label
+                          for="recurrence-decision-{{ review.candidate.candidateId }}"
+                          class="mt-3 block text-sm font-semibold"
+                        >
+                          Sua interpretação do padrão
+                        </label>
+                        <select
+                          id="recurrence-decision-{{ review.candidate.candidateId }}"
+                          [value]="review.selectedDecision"
+                          [disabled]="review.decisionStatus === 'saving'"
+                          [attr.aria-describedby]="
+                            'recurrence-decision-help-' + review.candidate.candidateId
+                          "
+                          (change)="updateRecurrenceDecision(review.candidate.candidateId, $event)"
+                          class="mt-1 min-h-11 w-full rounded-finora-control border border-finora-line bg-white px-3 py-2 outline-finora-brand focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                          <option value="">Selecione uma interpretação</option>
+                          <option value="Subscription">Assinatura</option>
+                          <option value="Installment">Parcelamento</option>
+                          <option value="IndependentPurchases">Compras independentes</option>
+                          <option value="Rejected">Rejeitar padrão</option>
+                        </select>
+                        <p
+                          id="recurrence-decision-help-{{ review.candidate.candidateId }}"
+                          class="mt-1 text-xs leading-5 text-finora-muted"
+                        >
+                          A escolha é corrigível e não altera natureza, situação ou dados da
+                          transação.
+                        </p>
+                        @if (review.decisionMessage; as decisionMessage) {
+                          <p
+                            class="mt-2 text-sm leading-5"
+                            [attr.role]="review.decisionStatus === 'error' ? 'alert' : 'status'"
+                            aria-live="polite"
+                          >
+                            {{ decisionMessage }}
+                          </p>
+                        }
+                        <button
+                          type="button"
+                          [attr.aria-describedby]="
+                            'recurrence-candidate-title-' + review.candidate.candidateId
+                          "
+                          [disabled]="!canSaveRecurrenceDecision(review)"
+                          (click)="saveRecurrenceDecision(review.candidate.candidateId)"
+                          class="mt-2 min-h-11 rounded-finora-control border border-finora-line bg-white px-4 py-2 text-sm font-semibold outline-finora-brand focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          {{
+                            review.decisionStatus === 'saving'
+                              ? 'Salvando…'
+                              : recurrenceDecisionButtonLabel(review)
+                          }}
+                        </button>
+                      </section>
+                    }
+                    @if (
+                      recurrence().candidatesStatus === 'loaded' &&
+                      recurrenceCandidatesForMovement(movement.id).length === 0
+                    ) {
+                      <span class="text-sm text-finora-muted">Nenhuma sugestão associada.</span>
+                    }
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
       }
-
       <nav
         aria-label="Paginação dos movimentos"
         class="mt-6 flex flex-wrap items-center justify-between gap-3"
