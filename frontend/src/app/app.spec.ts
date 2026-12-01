@@ -160,15 +160,35 @@ describe('Página inicial pública', () => {
     vi.restoreAllMocks();
   });
 
-  // Confirma que a página identificável e seu texto de preparação renderizam sem backend.
-  it('exibe a marca e o estado de preparação sem API ou sessão', async () => {
+  // Confirma que a home apresenta a identidade e o acesso ao login sem depender da API.
+  it('exibe a entrada pública sem sessão e sem consultar a API', async () => {
     const harness = await RouterTestingHarness.create();
     await harness.navigateByUrl('/', HomePage);
     const page = harness.routeNativeElement as HTMLElement;
 
     expect(page.querySelector('section[aria-labelledby="home-title"]')).not.toBeNull();
-    expect(page.querySelector('h1')?.textContent).toContain('O Finora está sendo preparado');
-    expect(page.textContent).toContain('Em preparação');
+    expect(page.querySelector('h1')?.textContent).toContain('Mais clareza');
+    expect(page.querySelector('a[href="/login"]')?.textContent).toContain('Entrar');
+    expect(page.textContent).not.toMatch(/em preparação|em desenvolvimento/i);
+    TestBed.inject(HttpTestingController).expectNone(() => true);
+  });
+
+  // Sessões válidas recebem apenas um link de navegação; a home não lê dados nem solicita sync.
+  it('destaca a visão geral para sessão válida sem consultar finanças', async () => {
+    TestBed.inject(SessionService).startSession({
+      accessToken: 'synthetic-home-token',
+      tokenType: 'Bearer',
+      expiresIn: 1800,
+      expiresAtUtc: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
+    });
+    const harness = await RouterTestingHarness.create();
+    await harness.navigateByUrl('/', HomePage);
+    const page = harness.routeNativeElement as HTMLElement;
+
+    expect(page.querySelector('a[href="/area/visao"]')?.textContent).toContain(
+      'Abrir visão geral',
+    );
+    TestBed.inject(HttpTestingController).expectNone(() => true);
   });
 
   // Impede que exemplos, valores agregados ou estados de conexão apareçam como dados reais.
@@ -197,9 +217,7 @@ describe('Página inicial pública', () => {
     expect(links.map((link) => link.getAttribute('href'))).toEqual(['/']);
     expect(page?.querySelectorAll('button, form')).toHaveLength(0);
     await harness.navigateByUrl('/', HomePage);
-    expect(harness.routeNativeElement?.querySelector('h1')?.textContent).toContain(
-      'O Finora está sendo preparado',
-    );
+    expect(harness.routeNativeElement?.querySelector('h1')?.textContent).toContain('Mais clareza');
   });
 
   // O guard redireciona acesso direto sem sessão sem consultar contagens nem cobertura privadas.
@@ -310,8 +328,15 @@ describe('Página inicial pública', () => {
     expect(navigation.every((link) => !link.classList.contains('outline-none'))).toBe(true);
     expect(navigation[0]?.classList.contains('outline-finora-focus')).toBe(true);
     expect(navigation[2]?.classList.contains('outline-finora-brand')).toBe(true);
-    expect(shell.querySelector('aside')?.classList.contains('mobile:flex')).toBe(true);
-    expect(shell.querySelector('nav.fixed')?.classList.contains('mobile:hidden')).toBe(true);
+    const sidebar = shell.querySelector('aside');
+    const mobileNavigation = shell.querySelector('nav.fixed');
+    expect(sidebar?.classList.contains('mobile:flex')).toBe(true);
+    expect(sidebar?.classList.contains('w-[76px]')).toBe(true);
+    expect(sidebar?.classList.contains('wide:w-[232px]')).toBe(true);
+    expect(mobileNavigation?.classList.contains('mobile:hidden')).toBe(true);
+    expect(mobileNavigation?.classList.contains('h-[65px]')).toBe(true);
+    expect(shell.querySelector('header')?.classList.contains('mobile:h-20')).toBe(true);
+    expect(shell.querySelector('.finora-shell-content')).not.toBeNull();
     expect(shell.querySelectorAll('button, form, input, select, textarea')).toHaveLength(0);
     expect(shell.querySelector('header')).not.toBeNull();
     expect(shell.querySelector('header')?.textContent).toContain('Aplicação pública');
@@ -331,7 +356,7 @@ describe('Página inicial pública', () => {
     fixture.destroy();
   });
 
-  // Reflete sessão ativa nos dois menus e nunca inclui o token em markup ou URL.
+  // Confirma rótulos mobile compactos, nomes acessíveis completos e ausência do token no markup.
   it('vincula a navegação autenticada à área e à saída', async () => {
     TestBed.inject(SessionService).startSession({
       accessToken: 'synthetic-shell-token',
@@ -386,12 +411,12 @@ describe('Página inicial pública', () => {
     expect(navigation[4]?.textContent).toContain('Investimentos');
     expect(navigation[5]?.textContent).toContain('Simulador');
     expect(navigation[7]?.textContent).toContain('Cartões');
-    expect(navigation[8]?.textContent).toContain('Movimentos');
+    expect(navigation[8]?.textContent).toContain('Mov.');
     expect(navigation[9]?.textContent).toContain('Visão');
-    expect(navigation[10]?.textContent).toContain('Carteira');
-    expect(navigation[11]?.textContent).toContain('Simular');
-    expect(shell.querySelector('app-home a[href="/area"]')?.textContent).toContain(
-      'Abrir cartões e conexão',
+    expect(navigation[10]?.textContent).toContain('Invest.');
+    expect(navigation[11]?.textContent).toContain('Sim.');
+    expect(shell.querySelector('app-home a[href="/area/visao"]')?.textContent).toContain(
+      'Abrir visão geral',
     );
     expect(shell.querySelectorAll('button[aria-label="Sair da sessão"]')).toHaveLength(1);
     expect(shell.querySelectorAll('nav button')).toHaveLength(2);
@@ -419,7 +444,7 @@ describe('Página inicial pública', () => {
     fixture.destroy();
   });
 
-  // Links desktop e mobile alcançam a carteira e cada entrada emite somente GET /api/investments.
+  // O rótulo mobile compacto mantém nome acessível completo e abre a carteira sem leituras extras.
   it('abre a carteira pelos menus desktop e mobile sem avaliar ou sincronizar cartões', async () => {
     TestBed.inject(SessionService).startSession({
       accessToken: 'synthetic-portfolio-navigation-token',
@@ -464,7 +489,8 @@ describe('Página inicial pública', () => {
       'nav.fixed a[href="/area/investimentos"]',
     )!;
     expect(mobileLink).not.toBeNull();
-    expect(mobileLink.textContent).toContain('Carteira');
+    expect(mobileLink.textContent).toContain('Invest.');
+    expect(mobileLink.getAttribute('aria-label')).toBe('Carteira de investimentos');
     mobileLink.click();
     await fixture.whenStable();
     fixture.detectChanges();
@@ -790,7 +816,7 @@ describe('Página inicial pública', () => {
     flushAuthenticatedAreaStartup(TestBed.inject(HttpTestingController));
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).toContain(
-      'Não há cartões disponíveis nos dados persistidos',
+      'Nenhum cartão nos dados persistidos',
     );
 
     const exit = fixture.nativeElement.querySelector('nav.fixed button') as HTMLButtonElement;

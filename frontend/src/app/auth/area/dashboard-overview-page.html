@@ -2,11 +2,11 @@
   aria-labelledby="dashboard-overview-title"
   class="dashboard-overview-page min-w-0 space-y-6"
 >
-  <!-- O cabeçalho situa a página protegida sem prometer indicadores financeiros derivados. -->
+  <!-- O cabeçalho resume a finalidade da página sem sugerir indicadores financeiros derivados. -->
   <header
     class="rounded-finora-panel border border-finora-line bg-finora-surface px-6 py-8 sm:px-10 sm:py-10"
   >
-    <p class="mb-3 text-sm font-semibold text-finora-brand">Área protegida</p>
+    <p class="mb-3 text-sm font-semibold text-finora-brand">Visão dos movimentos</p>
     <h1
       id="dashboard-overview-title"
       class="font-finora-display text-3xl font-bold tracking-tight sm:text-4xl"
@@ -14,8 +14,8 @@
       Visão descritiva
     </h1>
     <p class="mt-4 max-w-3xl text-base leading-7 text-finora-muted">
-      Consulte contagens de movimentos persistidos e a cobertura informada pela API. Esta visão não
-      calcula totais monetários nem substitui a lista.
+      Veja as contagens dos movimentos encontrados pelos filtros e a cobertura informada. Os valores
+      individuais ficam na lista.
     </p>
   </header>
 
@@ -25,7 +25,7 @@
   <!-- A ordem do DOM mantém contagem e distribuições antes do apoio operacional em qualquer tela. -->
   <div class="dashboard-overview-grid">
     <div class="dashboard-overview-primary">
-      <!-- O resumo usa o universo persistido filtrado da API, nunca o tamanho de uma página. -->
+      <!-- O resumo representa todos os registros persistidos filtrados, não apenas uma página. -->
       <section
         aria-labelledby="dashboard-overview-summary-title"
         class="rounded-finora-panel border border-finora-line bg-finora-surface p-5 sm:p-7"
@@ -34,15 +34,14 @@
           id="dashboard-overview-summary-title"
           class="font-finora-display text-2xl font-bold tracking-tight"
         >
-          Conjunto filtrado
+          Movimentos do conjunto filtrado
         </h2>
         <p class="mt-2 text-sm font-semibold text-finora-muted">
-          Universo: movimentos persistidos que correspondem aos filtros aplicados.
+          Base: movimentos persistidos que atendem aos filtros aplicados.
         </p>
-        <!-- Lista e visão fazem GETs independentes; não prometemos snapshot atômico entre telas. -->
+        <!-- As telas consultam separadamente; mudanças entre leituras podem alterar a contagem. -->
         <p class="mt-2 text-sm leading-6 text-finora-muted">
-          A lista e a visão são consultas separadas; se os dados mudarem entre as leituras, as
-          contagens podem diferir.
+          Lista e resumo são consultas separadas; mudanças entre elas podem alterar a contagem.
         </p>
         @if (state().status === 'loading') {
           <p class="mt-4 text-sm text-finora-muted" role="status" aria-live="polite">
@@ -85,7 +84,7 @@
       </section>
 
       @if (state().snapshot; as snapshot) {
-        <!-- Natureza e situação são eixos paralelos; Unknown permanece explícito em ambos. -->
+        <!-- Natureza e situação permanecem separadas, com valores desconhecidos identificados. -->
         <section
           aria-labelledby="dashboard-overview-distributions-title"
           class="space-y-4 rounded-finora-panel border border-finora-line bg-finora-surface p-5 sm:p-7"
@@ -95,11 +94,10 @@
               id="dashboard-overview-distributions-title"
               class="font-finora-display text-2xl font-bold tracking-tight"
             >
-              Distribuições independentes
+              Natureza e situação
             </h2>
             <p class="mt-2 text-sm leading-6 text-finora-muted">
-              Natureza e situação são dimensões distintas. Uma situação efetivada ou pendente não
-              comprova uma compra.
+              São dimensões independentes; uma situação efetivada não confirma uma compra.
             </p>
           </div>
 
@@ -140,8 +138,8 @@
           </div>
 
           <p class="text-sm leading-6 text-finora-muted">
-            Data de referência: {{ snapshot.summary.dateBasis }} — dia técnico do movimento, não
-            competência nem ciclo de fatura.
+            Data usada: {{ snapshot.summary.dateBasis }}. Não representa competência nem ciclo de
+            fatura.
           </p>
         </section>
       }
@@ -158,11 +156,11 @@
             id="dashboard-overview-coverage-title"
             class="font-finora-display text-2xl font-bold tracking-tight"
           >
-            Cobertura e execução informadas
+            Cobertura da consulta
           </h2>
           <p class="mt-2 text-sm leading-6 text-finora-muted">
-            A conclusão de cobertura vale somente para a janela solicitada e não comprova histórico
-            completo na origem.
+            A cobertura considera somente a janela solicitada; não comprova todo o histórico da
+            origem.
           </p>
         </div>
 

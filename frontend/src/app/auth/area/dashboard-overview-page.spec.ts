@@ -166,7 +166,7 @@ describe('Apresentação da visão descritiva', () => {
     expect(load).toHaveBeenCalledOnce();
     expect(text).toContain('57 movimentos no conjunto filtrado');
     expect(text).toContain(
-      'A lista e a visão são consultas separadas; se os dados mudarem entre as leituras, as contagens podem diferir.',
+      'Lista e resumo são consultas separadas; mudanças entre elas podem alterar a contagem.',
     );
     expect(page.querySelector('#dashboard-overview-nature-title')?.textContent).toContain(
       'Natureza',
@@ -175,8 +175,8 @@ describe('Apresentação da visão descritiva', () => {
       'Situação',
     );
     expect(text).toContain('Desconhecida (Unknown)');
-    expect(text).toContain('Data de referência: TransactionDate');
-    expect(text).toContain('não competência nem ciclo de fatura');
+    expect(text).toContain('Data usada: TransactionDate');
+    expect(text).toContain('Não representa competência nem ciclo de fatura');
     expect(text).toContain('Último sucesso confirmado');
     expect(text).toContain('24 de nov. de 2026');
     expect(text).toContain('2026-10-01 até 2026-12-01 (final exclusivo)');
@@ -209,11 +209,11 @@ describe('Apresentação da visão descritiva', () => {
     expect(headings).toEqual([
       ['H1', 'Visão descritiva'],
       ['H2', 'Filtros aplicados'],
-      ['H2', 'Conjunto filtrado'],
-      ['H2', 'Distribuições independentes'],
+      ['H2', 'Movimentos do conjunto filtrado'],
+      ['H2', 'Natureza e situação'],
       ['H3', 'Natureza do movimento'],
       ['H3', 'Situação do movimento'],
-      ['H2', 'Cobertura e execução informadas'],
+      ['H2', 'Cobertura da consulta'],
     ]);
     expect(page.querySelector('a[href="/area/movimentos"]')?.textContent).toContain(
       'Abrir lista de movimentos',

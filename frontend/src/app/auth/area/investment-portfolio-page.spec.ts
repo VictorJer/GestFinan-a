@@ -127,11 +127,15 @@ describe('Página da carteira de investimentos', () => {
 
     expect(fixture.state.load).toHaveBeenCalledOnce();
     expect(root.querySelector('h1')?.textContent).toContain('Carteira de investimentos');
+    expect(text).toContain('Resumo persistido');
     expect(text).toContain('R$\u00a099.999.999.999.999.999,99');
     expect(text).toContain('-R$\u00a099.999.999.999.999.999,99');
     expect(text).toContain('Renda fixa');
     expect(text).toContain(
       'Não representa rentabilidade ajustada a aportes, datas, resgates, taxas ou impostos.',
+    );
+    expect(root.querySelector('#investment-form-title')?.textContent).toContain(
+      'Adicionar investimento',
     );
     expect(root.querySelector('table')?.parentElement?.className).toContain('overflow-x-auto');
     fixture.fixture.destroy();
