@@ -112,19 +112,27 @@ public sealed class PostgreSqlCategoryCatalogApiTests
         Assert.AreEqual(1, await fixture.Context.Set<Category>().CountAsync(category => !category.IsSystem));
     }
 
-    // Um host autenticado sem migration do catálogo responde 503 na leitura e não inventa opções.
+    // Uma tabela de catálogo explicitamente ausente responde 503 e continua ausente após a leitura.
     [TestMethod]
     public async Task UnprovisionedCatalogReturnsSanitizedUnavailableWithoutCreatingRows()
     {
         await using var fixture = await PostgreSqlAuthenticationFixture.CreateAsync();
         await fixture.SeedUserAsync();
         var token = await fixture.TokenAsync();
+
+        // O restante do schema segue vigente; somente a dependência que este cenário testa é removida.
+        await fixture.Context.Database.ExecuteSqlRawAsync("DROP TABLE \"Category\" CASCADE;");
+
         using var response = await SendAsync(fixture.Client, HttpMethod.Get, token);
         Assert.AreEqual(HttpStatusCode.ServiceUnavailable, response.StatusCode);
         var body = await response.Content.ReadAsStringAsync();
         StringAssert.Contains(body, "DEPENDENCY_UNAVAILABLE");
         Assert.IsFalse(body.Contains("Category", StringComparison.OrdinalIgnoreCase));
-        Assert.AreEqual(0, await fixture.Context.Set<Category>().CountAsync());
+
+        // Confirma no catálogo PostgreSQL que a requisição não recriou a tabela ausente.
+        var categoryTableExists = await fixture.Context.Database.SqlQueryRaw<bool>(
+            "SELECT to_regclass('public.\"Category\"') IS NOT NULL AS \"Value\"").SingleAsync();
+        Assert.IsFalse(categoryTableExists);
     }
 
     // O limite protegido inclui POST e retorna o mesmo envelope problem+json sem processar uma segunda criação.

@@ -19,14 +19,16 @@ public interface ITransactionImportConnectionReader
         CancellationToken cancellationToken);
 }
 
-/// <summary>Conta transitória allowlisted; nome/final só recebem valores de apresentação documentados e mascarados.</summary>
+/// <summary>Conta transitória allowlisted com moeda e limites opcionais; nome/final só recebem valores seguros de apresentação.</summary>
 public sealed record TransactionImportAccount(
     string ExternalId,
     string Type,
     string Subtype,
     string CurrencyCode,
     string? Name = null,
-    string? LastFour = null);
+    string? LastFour = null,
+    decimal? TotalCreditLimit = null,
+    decimal? AvailableCreditLimit = null);
 
 /// <summary>Snapshot transitório das páginas validadas, mantido fora de resultados operacionais e logs.</summary>
 public sealed record TransactionImportSnapshot(
@@ -37,7 +39,9 @@ public sealed record TransactionImportSnapshot(
     int? PagesRead = null,
     int? ReceivedCount = null,
     DateOnly? ObservedFrom = null,
-    DateOnly? ObservedTo = null);
+    DateOnly? ObservedTo = null,
+    bool? CreditCardsUpdated = null,
+    bool HasCreditLimitUnavailableWarning = false);
 
 /// <summary>Códigos internos fixos para falhas de coleta, sem propagar mensagens ou respostas do provedor.</summary>
 public enum TransactionImportFailureCode

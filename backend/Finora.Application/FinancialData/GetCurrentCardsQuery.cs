@@ -2,12 +2,23 @@ using MediatR;
 
 namespace Finora.Application.FinancialData;
 
-// O resultado público da consulta contém somente campos necessários à identificação visual do cartão.
+// O resumo interno preserva a procedência por limite para projetar valores seguros e calcular o indicador no backend.
 public sealed record CurrentCardSummary(
     Guid Id,
     string? Name,
     string? LastFour,
-    string CurrencyCode);
+    string CurrencyCode,
+    decimal? TotalCreditLimit,
+    string? TotalCreditLimitCurrencyCode,
+    DateTimeOffset? TotalCreditLimitConfirmedAtUtc,
+    Guid? TotalCreditLimitObservationId,
+    decimal? AvailableCreditLimit,
+    string? AvailableCreditLimitCurrencyCode,
+    DateTimeOffset? AvailableCreditLimitConfirmedAtUtc,
+    Guid? AvailableCreditLimitObservationId,
+    string? CommittedLimitPercent = null,
+    string? CommittedLimitPercentRange = null,
+    DateTimeOffset? CommittedLimitConfirmedAtUtc = null);
 
 // A cardinalidade da conexão própria é explícita para impedir escolha arbitrária quando há ambiguidade.
 public enum CurrentCardsQueryStatus
@@ -36,15 +47,25 @@ public interface ICurrentCardsReader
 public sealed class GetCurrentCardsHandler(ICurrentCardsReader reader)
     : IRequestHandler<GetCurrentCardsQuery, CurrentCardsQueryResult>
 {
-    public Task<CurrentCardsQueryResult> Handle(
+    public async Task<CurrentCardsQueryResult> Handle(
         GetCurrentCardsQuery request,
         CancellationToken cancellationToken)
     {
         if (request.UserId == Guid.Empty)
         {
-            return Task.FromResult(new CurrentCardsQueryResult(CurrentCardsQueryStatus.InvalidRequest));
+            return new CurrentCardsQueryResult(CurrentCardsQueryStatus.InvalidRequest);
         }
 
-        return reader.ReadAsync(request.UserId, cancellationToken);
+        // O caso de uso calcula por cartão após a leitura própria, sem agregar dados ou levar regras ao navegador.
+        var result = await reader.ReadAsync(request.UserId, cancellationToken);
+        if (result.Status != CurrentCardsQueryStatus.Found || result.Cards is null)
+        {
+            return result;
+        }
+
+        return result with
+        {
+            Cards = result.Cards.Select(CommittedLimitPercentageCalculator.Enrich).ToArray()
+        };
     }
 }

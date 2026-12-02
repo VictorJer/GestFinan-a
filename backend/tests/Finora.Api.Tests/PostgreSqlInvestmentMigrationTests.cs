@@ -51,6 +51,10 @@ public sealed class PostgreSqlInvestmentMigrationTests
         await SeedExistingFinancialGraphAsync(context);
 
         await context.Database.MigrateAsync(MigrationId);
+        Assert.IsTrue((await context.Database.GetAppliedMigrationsAsync()).Contains(MigrationId, StringComparer.Ordinal));
+
+        // Atualiza o schema descartável ao modelo vigente antes de consultar entidades pelo EF.
+        await context.Database.MigrateAsync();
 
         Assert.AreEqual(1, await context.Users.CountAsync());
         Assert.AreEqual(1, await context.Set<FinancialConnection>().CountAsync());
@@ -79,9 +83,11 @@ public sealed class PostgreSqlInvestmentMigrationTests
             ConnectionId, UserId, "pluggy", "fnr029-synthetic-item"));
         await context.SaveChangesAsync();
 
-        context.Set<CardAccount>().Add(CardAccount.Create(
-            CardId, UserId, ConnectionId, "fnr029-synthetic-card", "BRL"));
-        await context.SaveChangesAsync();
+        // O cartão legado é semeado sem as colunas adicionadas depois do alvo desta migration.
+        await context.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO "CardAccount" ("Id", "UserId", "ConnectionId", "ExternalId", "CurrencyCode")
+            VALUES ({CardId}, {UserId}, {ConnectionId}, {"fnr029-synthetic-card"}, {"BRL"})
+            """);
 
         context.Set<FinancialTransaction>().Add(CreateTransaction());
         await context.SaveChangesAsync();

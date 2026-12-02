@@ -115,6 +115,14 @@ public sealed class CardAccountConfiguration : IEntityTypeConfiguration<CardAcco
         builder.Property(account => account.CurrencyCode).HasColumnType("text").IsRequired();
         builder.Property(account => account.AvailableCreditLimit).HasColumnType("numeric(19,4)");
         builder.Property(account => account.TotalCreditLimit).HasColumnType("numeric(19,4)");
+
+        // Procedência opcional por limite permite ocultar valores legados sem inventar moeda, data ou coleta.
+        builder.Property(account => account.TotalCreditLimitConfirmedAtUtc).HasColumnType("timestamp with time zone");
+        builder.Property(account => account.AvailableCreditLimitConfirmedAtUtc).HasColumnType("timestamp with time zone");
+        builder.Property(account => account.TotalCreditLimitCurrencyCode).HasColumnType("text");
+        builder.Property(account => account.AvailableCreditLimitCurrencyCode).HasColumnType("text");
+        builder.Property(account => account.TotalCreditLimitObservationId).HasColumnType("uuid");
+        builder.Property(account => account.AvailableCreditLimitObservationId).HasColumnType("uuid");
         builder.HasIndex(account => new { account.ConnectionId, account.ExternalId }).IsUnique();
 
         builder.ToTable(table =>

@@ -108,7 +108,7 @@ public sealed class PostgreSqlRecurrencePersistenceMigrationTests
         Assert.AreEqual(1, await context.Set<RecurrenceDecision>().CountAsync());
     }
 
-    // Semeia titular, cartão, três movimentos e anotação antes do upgrade, usando somente dados sintéticos.
+    // Semeia o grafo legado antes do upgrade sem exigir colunas de proveniência que ainda não existem no schema-alvo.
     private static async Task SeedExistingFinancialGraphAsync(FinoraDbContext context)
     {
         context.Users.AddRange(new ApplicationUser(UserOneId), new ApplicationUser(UserTwoId));
@@ -116,9 +116,12 @@ public sealed class PostgreSqlRecurrencePersistenceMigrationTests
         context.Set<FinancialConnection>().Add(FinancialConnection.Create(
             ConnectionId, UserOneId, "pluggy", "fnr038-synthetic-item"));
         await context.SaveChangesAsync();
-        context.Set<CardAccount>().Add(CardAccount.Create(
-            CardId, UserOneId, ConnectionId, "fnr038-synthetic-card", "BRL"));
-        await context.SaveChangesAsync();
+
+        // SQL parametrizado grava somente as colunas que existiam antes da migration opcional de limites.
+        await context.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO "CardAccount" ("Id", "UserId", "ConnectionId", "ExternalId", "CurrencyCode")
+            VALUES ({CardId}, {UserOneId}, {ConnectionId}, {"fnr038-synthetic-card"}, {"BRL"})
+            """);
 
         var transactions = new[]
         {

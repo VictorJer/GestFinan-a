@@ -12,6 +12,7 @@ namespace Finora.Api.Tests;
 [TestClass]
 public sealed class PostgreSqlCurrentCardsReaderTests
 {
+    private const string CardLimitMigrationId = "20261202045901_AddCardLimitObservationProvenance";
     private static readonly Guid OwnerId = Guid.Parse("2805d9bc-5a86-44e3-9d55-b98a6c5d3ebf");
     private static readonly Guid OtherUserId = Guid.Parse("f8c66351-5a2a-41d4-a47c-daa23918b659");
     private static readonly Guid OwnerConnectionId = Guid.Parse("35c956ec-ed74-4aeb-9229-65f4fd80791b");
@@ -27,6 +28,7 @@ public sealed class PostgreSqlCurrentCardsReaderTests
         await using var fixture = DisposablePostgresMigrationFixture.CreateValidated();
         await fixture.ResetToEmptySchemaAsync();
         await fixture.Context.Database.MigrateAsync(PostgreSqlPersistenceTests.CoreMigrationId);
+        await fixture.Context.Database.MigrateAsync(CardLimitMigrationId);
         await SeedTwoUsersAsync(fixture.Context);
 
         var result = await new CurrentCardsReader(fixture.Context).ReadAsync(OwnerId, CancellationToken.None);
@@ -48,6 +50,7 @@ public sealed class PostgreSqlCurrentCardsReaderTests
         await using var fixture = DisposablePostgresMigrationFixture.CreateValidated();
         await fixture.ResetToEmptySchemaAsync();
         await fixture.Context.Database.MigrateAsync(PostgreSqlPersistenceTests.CoreMigrationId);
+        await fixture.Context.Database.MigrateAsync(CardLimitMigrationId);
         fixture.Context.Users.Add(new ApplicationUser(OwnerId));
         await fixture.Context.SaveChangesAsync();
 

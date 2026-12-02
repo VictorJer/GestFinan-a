@@ -146,7 +146,8 @@ internal sealed class PluggyConnectionInspector(PluggyApiClient client)
         var hasError = item.Error is { ValueKind: not JsonValueKind.Null and not JsonValueKind.Undefined };
         if (hasError
             || !string.Equals(item.Status, "UPDATED", StringComparison.Ordinal)
-            || !string.Equals(item.ExecutionStatus, "SUCCESS", StringComparison.Ordinal))
+            || !string.Equals(item.ExecutionStatus, "SUCCESS", StringComparison.Ordinal)
+            || item.StatusDetail?.CreditCards?.IsUpdated == false)
         {
             return new PluggyItemValidation(
                 PluggyConsentExpiryCheck.NotChecked,

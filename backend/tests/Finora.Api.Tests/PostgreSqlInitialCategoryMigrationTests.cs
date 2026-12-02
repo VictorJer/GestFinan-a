@@ -120,8 +120,12 @@ public sealed class PostgreSqlInitialCategoryMigrationTests
 
         context.Set<FinancialConnection>().Add(FinancialConnection.Create(connectionId, UserId, "pluggy", "fnr016-item"));
         await context.SaveChangesAsync();
-        context.Set<CardAccount>().Add(CardAccount.Create(cardId, UserId, connectionId, "fnr016-card", "BRL"));
-        await context.SaveChangesAsync();
+        // O seed legado usa somente as colunas do schema anterior à migration de proveniência dos limites.
+        await context.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO "CardAccount" ("Id", "UserId", "ConnectionId", "ExternalId", "CurrencyCode")
+            VALUES ({cardId}, {UserId}, {connectionId}, {"fnr016-card"}, {"BRL"})
+            """);
+
         context.Set<Category>().Add(Category.Create(personalId, UserId, false, name, key));
         var referenceDate = new DateOnly(2026, 11, 24);
         var facts = new TransactionFacts("fnr016-transaction", "fnr016-card", "item sintético", 10m,

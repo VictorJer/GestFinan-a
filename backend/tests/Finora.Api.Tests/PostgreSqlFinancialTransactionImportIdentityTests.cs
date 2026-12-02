@@ -23,7 +23,7 @@ public sealed class PostgreSqlFinancialTransactionImportIdentityTests
     {
         await using var fixture = DisposablePostgresMigrationFixture.CreateValidated();
         await fixture.ResetToEmptySchemaAsync();
-        await fixture.Context.Database.MigrateAsync(PostgreSqlPersistenceTests.CoreMigrationId);
+        await fixture.Context.Database.MigrateAsync();
         await SeedConnectionAsync(fixture.Context);
 
         var originalOne = Facts("external-one", "2026-11-18", 15.25m, "POSTED", "TARIFA", "DEBIT");

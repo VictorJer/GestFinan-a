@@ -97,7 +97,10 @@ internal sealed class PluggyTransactionImportReader(
                     accounts.PagesRead + transactionPagesRead,
                     receivedCount,
                     GetObservedFrom(transactions),
-                    GetObservedTo(transactions)),
+                    GetObservedTo(transactions),
+                    itemResult.Payload.StatusDetail?.CreditCards?.IsUpdated,
+                    itemResult.Payload.StatusDetail?.CreditCards?.Warnings?.Any(warning =>
+                        string.Equals(warning?.Code, "CC_007", StringComparison.Ordinal)) == true),
                 null);
         }
         catch (OperationCanceledException)
@@ -155,6 +158,13 @@ internal sealed class PluggyTransactionImportReader(
                         return new AccountsReadResult(null, TransactionImportFailureCode.InvalidResponse, pageNumber);
                     }
 
+                    // Limites são opcionais e independentes; um valor inválido invalida o snapshot inteiro.
+                    if (!TryReadCreditLimit(account.CreditData?.CreditLimit, out var totalCreditLimit)
+                        || !TryReadCreditLimit(account.CreditData?.AvailableCreditLimit, out var availableCreditLimit))
+                    {
+                        return new AccountsReadResult(null, TransactionImportFailureCode.InvalidResponse, pageNumber);
+                    }
+
                     // Os campos de identificação passam pela allowlist específica antes de entrar no snapshot transitório.
                     accounts.Add(new TransactionImportAccount(
                         account.Id,
@@ -162,7 +172,9 @@ internal sealed class PluggyTransactionImportReader(
                         account.Subtype,
                         account.CurrencyCode ?? string.Empty,
                         ReadDisplayName(account.Name),
-                        ReadDocumentedLastFour(account.Number)));
+                        ReadDocumentedLastFour(account.Number),
+                        totalCreditLimit,
+                        availableCreditLimit));
                 }
             }
         }
@@ -173,6 +185,27 @@ internal sealed class PluggyTransactionImportReader(
         }
 
         return new AccountsReadResult(accounts, null, expectedPages ?? 0);
+    }
+
+    // Ausência e null significam limite não informado; somente números JSON exatos dentro de numeric(19,4) são aceitos.
+    private static bool TryReadCreditLimit(JsonElement? value, out decimal? limit)
+    {
+        limit = null;
+        if (value is null || value.Value.ValueKind == JsonValueKind.Null)
+        {
+            return true;
+        }
+
+        var element = value.Value;
+        if (element.ValueKind != JsonValueKind.Number
+            || !element.TryGetDecimal(out var parsed)
+            || !IsPersistableAmount(parsed))
+        {
+            return false;
+        }
+
+        limit = parsed;
+        return true;
     }
 
     // Coleta cada cartão até o cursor final e rejeita cursores repetidos, contas alheias e limites excedidos.

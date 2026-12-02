@@ -4,7 +4,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Finora.Infrastructure.Persistence;
 
-// Lê cartões persistidos sem rastreamento e sem retornar identificadores externos ou dados financeiros extras.
+// Projeta somente cartões da conexão própria, incluindo limites e sua procedência interna para validação protegida.
 public sealed class CurrentCardsReader(FinoraDbContext dbContext) : ICurrentCardsReader
 {
     public async Task<CurrentCardsQueryResult> ReadAsync(
@@ -39,7 +39,15 @@ public sealed class CurrentCardsReader(FinoraDbContext dbContext) : ICurrentCard
                 card.Id,
                 card.Name,
                 card.LastFour,
-                card.CurrencyCode))
+                card.CurrencyCode,
+                card.TotalCreditLimit,
+                card.TotalCreditLimitCurrencyCode,
+                card.TotalCreditLimitConfirmedAtUtc,
+                card.TotalCreditLimitObservationId,
+                card.AvailableCreditLimit,
+                card.AvailableCreditLimitCurrencyCode,
+                card.AvailableCreditLimitConfirmedAtUtc,
+                card.AvailableCreditLimitObservationId))
             .ToArrayAsync(cancellationToken);
 
         return new CurrentCardsQueryResult(CurrentCardsQueryStatus.Found, cards);

@@ -31,6 +31,15 @@ namespace Finora.Infrastructure.Persistence.Migrations
                     b.Property<decimal?>("AvailableCreditLimit")
                         .HasColumnType("numeric(19,4)");
 
+                    b.Property<DateTimeOffset?>("AvailableCreditLimitConfirmedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("AvailableCreditLimitCurrencyCode")
+                        .HasColumnType("text");
+
+                    b.Property<Guid?>("AvailableCreditLimitObservationId")
+                        .HasColumnType("uuid");
+
                     b.Property<Guid>("ConnectionId")
                         .HasColumnType("uuid");
 
@@ -51,6 +60,15 @@ namespace Finora.Infrastructure.Persistence.Migrations
 
                     b.Property<decimal?>("TotalCreditLimit")
                         .HasColumnType("numeric(19,4)");
+
+                    b.Property<DateTimeOffset?>("TotalCreditLimitConfirmedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("TotalCreditLimitCurrencyCode")
+                        .HasColumnType("text");
+
+                    b.Property<Guid?>("TotalCreditLimitObservationId")
+                        .HasColumnType("uuid");
 
                     b.Property<Guid>("UserId")
                         .HasColumnType("uuid");

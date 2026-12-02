@@ -23,7 +23,7 @@ public sealed class PostgreSqlFinancialValueRoundTripTests
     {
         await using var fixture = DisposablePostgresMigrationFixture.CreateValidated();
         await fixture.ResetToEmptySchemaAsync();
-        await fixture.Context.Database.MigrateAsync(PostgreSqlPersistenceTests.CoreMigrationId);
+        await fixture.Context.Database.MigrateAsync();
         await SeedRequiredParentsAsync(fixture.Context);
 
         var expected = new[]
@@ -62,7 +62,7 @@ public sealed class PostgreSqlFinancialValueRoundTripTests
     {
         await using var fixture = DisposablePostgresMigrationFixture.CreateValidated();
         await fixture.ResetToEmptySchemaAsync();
-        await fixture.Context.Database.MigrateAsync(PostgreSqlPersistenceTests.CoreMigrationId);
+        await fixture.Context.Database.MigrateAsync();
         await SeedRequiredParentsAsync(fixture.Context);
 
         await AssertInvalidAmountLeavesNoRowAsync(

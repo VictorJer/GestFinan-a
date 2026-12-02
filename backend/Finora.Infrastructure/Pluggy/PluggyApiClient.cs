@@ -354,7 +354,19 @@ internal sealed record PluggyItemResponse(
     string? Status,
     string? ExecutionStatus,
     DateTimeOffset? ConsentExpiresAt,
-    JsonElement? Error);
+    JsonElement? Error,
+    PluggyItemStatusDetailResponse? StatusDetail);
+
+// O detalhe mantém somente o produto de cartões necessário à decisão, ignorando textos de origem e outros produtos.
+internal sealed record PluggyItemStatusDetailResponse(
+    PluggyCreditCardsStatusResponse? CreditCards);
+
+// O estado de atualização e os códigos são allowlisted; message/providerMessage não fazem parte do DTO.
+internal sealed record PluggyCreditCardsStatusResponse(
+    bool? IsUpdated,
+    IReadOnlyList<PluggyWarningResponse?>? Warnings);
+
+internal sealed record PluggyWarningResponse(string? Code);
 
 internal sealed record PluggyAccountsPage(
     int Page,
@@ -362,7 +374,7 @@ internal sealed record PluggyAccountsPage(
     int TotalPages,
     IReadOnlyList<PluggyAccountResponse>? Results);
 
-// Retém somente campos da conta usados para validar pertencimento e apresentar nome/final mascarado.
+// Retém a allowlist da conta e os dois campos de limite como JSON tipado para validação exata no leitor.
 internal sealed record PluggyAccountResponse(
     string? Id,
     string? Type,
@@ -370,7 +382,13 @@ internal sealed record PluggyAccountResponse(
     string? ItemId,
     string? CurrencyCode,
     string? Name,
-    string? Number);
+    string? Number,
+    PluggyCreditDataResponse? CreditData);
+
+// JsonElement permite recusar tipos e valores não representáveis sem conversão ou arredondamento implícito.
+internal sealed record PluggyCreditDataResponse(
+    JsonElement? CreditLimit,
+    JsonElement? AvailableCreditLimit);
 
 // O DTO da transação retém somente IDs opacos para validar pertencimento e contar registros.
 internal sealed record PluggyTransactionsPage(
