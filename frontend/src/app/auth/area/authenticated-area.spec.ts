@@ -41,6 +41,26 @@ function syncStateResponse(overrides: Record<string, unknown> = {}): object {
   };
 }
 
+// Cria um cartão wire-format sintético e permite provar strings/escala sem fixtures financeiras reais.
+function cardWithLimits(overrides: Record<string, unknown>): Record<string, unknown> {
+  return {
+    id: 'a5a35003-cd81-4f07-9563-5710a034b78a',
+    name: 'Cartão sintético',
+    lastFour: '1234',
+    currencyCode: 'BRL',
+    totalCreditLimit: null,
+    totalCreditLimitCurrencyCode: null,
+    totalCreditLimitConfirmedAtUtc: null,
+    availableCreditLimit: null,
+    availableCreditLimitCurrencyCode: null,
+    availableCreditLimitConfirmedAtUtc: null,
+    committedLimitPercent: null,
+    committedLimitPercentRange: null,
+    committedLimitConfirmedAtUtc: null,
+    ...overrides,
+  };
+}
+
 // Fecha as leituras e a avaliação inicial para iniciar cada interação sobre um estado conhecido.
 function flushInitialPage(
   decision: 'not_required' | 'reauthorization_required' = 'not_required',
@@ -114,7 +134,9 @@ describe('Área protegida de cartões e conexão', () => {
     expect(root.textContent).toContain('não confirma ausência na origem');
     expect(root.textContent).toContain('Desconhecida');
     expect(root.textContent).toContain('Não disponível');
-    expect(root.textContent).not.toMatch(/R\$\s*[\d.,]+|saldo do mês|gasto total|limite disponível/i);
+    expect(root.textContent).not.toMatch(
+      /R\$\s*[\d.,]+|saldo do mês|gasto total|limite disponível/i,
+    );
     expect(root.querySelector('script, img, a[href*="transactions"]')).toBeNull();
     backend.expectNone((request) => request.method === 'POST');
   });
@@ -131,7 +153,7 @@ describe('Área protegida de cartões e conexão', () => {
         name: '<img src=x onerror=alert(1)>',
         lastFour: null,
         currencyCode: 'BRL',
-        availableCreditLimit: 5000,
+        unrecognizedCreditField: '5000',
         externalCardId: 'synthetic-external-card',
       },
       {
@@ -152,9 +174,144 @@ describe('Área protegida de cartões e conexão', () => {
     expect(root.textContent).toContain('BRL');
     expect(root.textContent).not.toContain('synthetic-external-card');
     expect(root.textContent).not.toContain('5000');
-    expect(root.textContent).not.toMatch(/R\$\s*[\d.,]+|limite|disponível para gasto/i);
+    expect(root.textContent).toContain('Percentual indisponível');
+    expect(root.textContent).toContain('Não informado');
+    expect(root.textContent).not.toMatch(/R\$\s*[\d.,]+|disponível para gasto/i);
     expect(root.textContent).not.toMatch(/\bbanco\b|\btitular\b|vencimento/i);
     expect(root.querySelectorAll('li.finora-card-illustration')).toHaveLength(2);
+  });
+
+  // A interface exibe percentuais, quatro casas por moeda e explicações fora da faixa sem limitar o texto verdadeiro.
+  it('renderiza limites exatos e meter acessível sem converter valores exibidos', () => {
+    const root = mountArea();
+    backend.expectOne(CARDS_URL).flush([
+      cardWithLimits({
+        name: 'Cartão BRL',
+        totalCreditLimit: '1200.0000',
+        totalCreditLimitCurrencyCode: 'BRL',
+        totalCreditLimitConfirmedAtUtc: '2026-12-01T11:30:00Z',
+        availableCreditLimit: '600.0000',
+        availableCreditLimitCurrencyCode: 'BRL',
+        availableCreditLimitConfirmedAtUtc: '2026-12-01T11:30:00Z',
+        committedLimitPercent: '50.00',
+        committedLimitPercentRange: 'withinRange',
+        committedLimitConfirmedAtUtc: '2026-12-01T11:30:00Z',
+      }),
+      cardWithLimits({
+        id: 'd446e873-2d5e-4c3a-a1f6-2a3c72a6c164',
+        name: 'Cartão JPY zero',
+        currencyCode: 'JPY',
+        totalCreditLimit: '0.0000',
+        totalCreditLimitCurrencyCode: 'JPY',
+        totalCreditLimitConfirmedAtUtc: '2026-12-01T11:30:00Z',
+        availableCreditLimit: '0.0000',
+        availableCreditLimitCurrencyCode: 'JPY',
+        availableCreditLimitConfirmedAtUtc: '2026-12-01T11:30:00Z',
+      }),
+      cardWithLimits({
+        id: '72e943ca-55b4-47a4-8935-a474ff0be88e',
+        name: 'Cartão sem comprometimento',
+        totalCreditLimit: '100.0000',
+        totalCreditLimitCurrencyCode: 'BRL',
+        totalCreditLimitConfirmedAtUtc: '2026-12-01T11:30:00Z',
+        availableCreditLimit: '100.0000',
+        availableCreditLimitCurrencyCode: 'BRL',
+        availableCreditLimitConfirmedAtUtc: '2026-12-01T11:30:00Z',
+        committedLimitPercent: '0.00',
+        committedLimitPercentRange: 'withinRange',
+        committedLimitConfirmedAtUtc: '2026-12-01T11:30:00Z',
+      }),
+      cardWithLimits({
+        id: 'a94f0859-c28e-48b9-af3e-337ef6198799',
+        name: 'Cartão totalmente comprometido',
+        totalCreditLimit: '100.0000',
+        totalCreditLimitCurrencyCode: 'BRL',
+        totalCreditLimitConfirmedAtUtc: '2026-12-01T11:30:00Z',
+        availableCreditLimit: '0.0000',
+        availableCreditLimitCurrencyCode: 'BRL',
+        availableCreditLimitConfirmedAtUtc: '2026-12-01T11:30:00Z',
+        committedLimitPercent: '100.00',
+        committedLimitPercentRange: 'withinRange',
+        committedLimitConfirmedAtUtc: '2026-12-01T11:30:00Z',
+      }),
+      cardWithLimits({
+        id: 'f4f8d181-b976-4b88-a7a1-510e644d90df',
+        name: 'Cartão fora da faixa',
+        totalCreditLimit: '100.0000',
+        totalCreditLimitCurrencyCode: 'BRL',
+        totalCreditLimitConfirmedAtUtc: '2026-12-01T11:30:00Z',
+        availableCreditLimit: '150.0000',
+        availableCreditLimitCurrencyCode: 'BRL',
+        availableCreditLimitConfirmedAtUtc: '2026-12-01T11:30:00Z',
+        committedLimitPercent: '-50.00',
+        committedLimitPercentRange: 'belowZero',
+        committedLimitConfirmedAtUtc: '2026-12-01T11:30:00Z',
+      }),
+      cardWithLimits({
+        id: 'de583c30-496c-4e24-8e8e-8d8bc4cc034b',
+        name: 'Cartão disponível negativo',
+        totalCreditLimit: '100.0000',
+        totalCreditLimitCurrencyCode: 'USD',
+        totalCreditLimitConfirmedAtUtc: '2026-12-01T11:30:00Z',
+        availableCreditLimit: '-25.0000',
+        availableCreditLimitCurrencyCode: 'USD',
+        availableCreditLimitConfirmedAtUtc: '2026-12-01T11:30:00Z',
+        committedLimitPercent: '125.00',
+        committedLimitPercentRange: 'above100',
+        committedLimitConfirmedAtUtc: '2026-12-01T11:30:00Z',
+      }),
+      cardWithLimits({
+        id: 'a2e90599-b792-4f3d-9842-a8b4a526303e',
+        name: 'Cartão borda inferior',
+        totalCreditLimit: '100.0000',
+        totalCreditLimitCurrencyCode: 'BRL',
+        totalCreditLimitConfirmedAtUtc: '2026-12-01T11:30:00Z',
+        availableCreditLimit: '100.0001',
+        availableCreditLimitCurrencyCode: 'BRL',
+        availableCreditLimitConfirmedAtUtc: '2026-12-01T11:30:00Z',
+        committedLimitPercent: '0.00',
+        committedLimitPercentRange: 'belowZero',
+        committedLimitConfirmedAtUtc: '2026-12-01T11:30:00Z',
+      }),
+      cardWithLimits({
+        id: 'a76beec7-e97b-479b-84d8-4e26044fb714',
+        name: 'Cartão borda superior',
+        totalCreditLimit: '100.0000',
+        totalCreditLimitCurrencyCode: 'BRL',
+        totalCreditLimitConfirmedAtUtc: '2026-12-01T11:30:00Z',
+        availableCreditLimit: '-0.0001',
+        availableCreditLimitCurrencyCode: 'BRL',
+        availableCreditLimitConfirmedAtUtc: '2026-12-01T11:30:00Z',
+        committedLimitPercent: '100.00',
+        committedLimitPercentRange: 'above100',
+        committedLimitConfirmedAtUtc: '2026-12-01T11:30:00Z',
+      }),
+    ]);
+    backend.expectOne(SYNC_STATE_URL).flush(syncStateResponse());
+    backend.expectOne(ON_ENTRY_URL).flush({ decision: 'not_required' });
+    fixture!.detectChanges();
+
+    const meters = [...root.querySelectorAll('meter')];
+    expect(meters).toHaveLength(7);
+    expect(meters.map((meter) => meter.value)).toEqual([50, 0, 100, 0, 100, 0, 100]);
+    expect(meters[0]?.getAttribute('aria-valuetext')).toBe('50,00%');
+    expect(meters[1]?.getAttribute('aria-valuetext')).toBe('0,00%');
+    expect(meters[2]?.getAttribute('aria-valuetext')).toBe('100,00%');
+    expect(meters[4]?.getAttribute('aria-valuetext')).toBe('125,00%');
+    expect(meters[5]?.getAttribute('aria-valuetext')).toContain('abaixo de 0%');
+    expect(meters[6]?.getAttribute('aria-valuetext')).toContain('acima de 100%');
+    expect(root.textContent).toContain('BRL 1.200,0000');
+    expect(root.textContent).toContain('JPY 0,0000');
+    expect(root.textContent).toContain('USD -25,0000');
+    expect(root.textContent).toContain(
+      'O limite disponível informado excede o limite total informado.',
+    );
+    expect(root.textContent).toContain('O limite disponível informado é negativo.');
+    expect(root.textContent).toContain('diferença inferior a 0,01 ponto percentual');
+    expect(root.textContent).toContain('dez.');
+    expect(root.textContent).toContain('Percentual indisponível');
+    expect(root.textContent).not.toMatch(/gasto total|fatura|soma de movimentos/i);
+    expect(root.querySelector('[aria-valuenow]')).toBeNull();
   });
 
   // Falhas mostram mensagem fixa e mantêm o último cartão confirmado em vez de apagar ou inventar dados.
@@ -176,10 +333,12 @@ describe('Área protegida de cartões e conexão', () => {
     fixture!.detectChanges();
 
     TestBed.inject(CardConnectionStateService).loadCards();
-    backend.expectOne(CARDS_URL).flush(
-      { title: 'sentinel de erro remoto' },
-      { status: 503, statusText: 'Service Unavailable' },
-    );
+    backend
+      .expectOne(CARDS_URL)
+      .flush(
+        { title: 'sentinel de erro remoto' },
+        { status: 503, statusText: 'Service Unavailable' },
+      );
     fixture!.detectChanges();
 
     expect(root.textContent).toContain('A API está temporariamente indisponível');
@@ -194,10 +353,9 @@ describe('Área protegida de cartões e conexão', () => {
     const root = mountArea();
     backend.expectOne(CARDS_URL).flush([]);
     backend.expectOne(SYNC_STATE_URL).flush(syncStateResponse());
-    backend.expectOne(ON_ENTRY_URL).flush(
-      { syncRunId: SYNC_RUN_ID },
-      { status: 202, statusText: 'Accepted' },
-    );
+    backend
+      .expectOne(ON_ENTRY_URL)
+      .flush({ syncRunId: SYNC_RUN_ID }, { status: 202, statusText: 'Accepted' });
     TestBed.tick();
     fixture!.detectChanges();
 
@@ -224,10 +382,9 @@ describe('Área protegida de cartões e conexão', () => {
     const root = mountArea();
     backend.expectOne(CARDS_URL).flush([]);
     backend.expectOne(SYNC_STATE_URL).flush(syncStateResponse());
-    backend.expectOne(ON_ENTRY_URL).flush(
-      { syncRunId: SYNC_RUN_ID },
-      { status: 202, statusText: 'Accepted' },
-    );
+    backend
+      .expectOne(ON_ENTRY_URL)
+      .flush({ syncRunId: SYNC_RUN_ID }, { status: 202, statusText: 'Accepted' });
     TestBed.tick();
     backend.expectOne(SYNC_RUN_URL).flush({
       syncRunId: SYNC_RUN_ID,
@@ -279,10 +436,12 @@ describe('Área protegida de cartões e conexão', () => {
     // Falha da consulta mantém a mesma execução não confirmada e não habilita uma intenção substituta.
     recheckButton.click();
     fixture!.detectChanges();
-    backend.expectOne(SYNC_RUN_URL).flush(
-      { title: 'synthetic unavailable response' },
-      { status: 503, statusText: 'Service Unavailable' },
-    );
+    backend
+      .expectOne(SYNC_RUN_URL)
+      .flush(
+        { title: 'synthetic unavailable response' },
+        { status: 503, statusText: 'Service Unavailable' },
+      );
     fixture!.detectChanges();
 
     expect(root.textContent).toContain('Não foi possível consultar novamente esta execução');
@@ -311,10 +470,7 @@ describe('Área protegida de cartões e conexão', () => {
     fixture!.componentInstance.requestManualUpdate();
     backend.expectNone(MANUAL_URL);
 
-    manualRequest.flush(
-      { syncRunId: SYNC_RUN_ID },
-      { status: 202, statusText: 'Accepted' },
-    );
+    manualRequest.flush({ syncRunId: SYNC_RUN_ID }, { status: 202, statusText: 'Accepted' });
     TestBed.tick();
     fixture!.detectChanges();
     const runRequest = backend.expectOne(SYNC_RUN_URL);
@@ -410,34 +566,41 @@ describe('Área protegida de cartões e conexão', () => {
   it.each([
     [401, 'unauthorized', false],
     [403, 'forbidden', true],
-  ] as const)('preserva o fluxo de autenticação HTTP %s no pedido manual', (status, notice, remainsAuthenticated) => {
-    const root = mountArea();
-    flushInitialPage();
-    const manualButton = Array.from(root.querySelectorAll('button')).find((button) =>
-      button.textContent?.includes('Atualizar dados disponíveis'),
-    ) as HTMLButtonElement;
-    manualButton.click();
-    fixture!.detectChanges();
-    backend.expectOne(MANUAL_URL).flush(
-      { title: 'private authentication detail sentinel' },
-      { status, statusText: 'Authentication failure' },
-    );
-    TestBed.tick();
-    fixture!.detectChanges();
+  ] as const)(
+    'preserva o fluxo de autenticação HTTP %s no pedido manual',
+    (status, notice, remainsAuthenticated) => {
+      const root = mountArea();
+      flushInitialPage();
+      const manualButton = Array.from(root.querySelectorAll('button')).find((button) =>
+        button.textContent?.includes('Atualizar dados disponíveis'),
+      ) as HTMLButtonElement;
+      manualButton.click();
+      fixture!.detectChanges();
+      backend
+        .expectOne(MANUAL_URL)
+        .flush(
+          { title: 'private authentication detail sentinel' },
+          { status, statusText: 'Authentication failure' },
+        );
+      TestBed.tick();
+      fixture!.detectChanges();
 
-    expect(session.notice()).toBe(notice);
-    expect(session.isAuthenticated()).toBe(remainsAuthenticated);
-    expect(root.textContent).not.toContain('private authentication detail sentinel');
-    expect(manualButton.disabled).toBe(!remainsAuthenticated);
-  });
+      expect(session.notice()).toBe(notice);
+      expect(session.isAuthenticated()).toBe(remainsAuthenticated);
+      expect(root.textContent).not.toContain('private authentication detail sentinel');
+      expect(manualButton.disabled).toBe(!remainsAuthenticated);
+    },
+  );
 
   // Ação de recuperação repete somente GETs; leitura 401 encerra a sessão e remove conteúdo privado.
   it('reconsulta snapshots sem POST e encerra sessão em 401 da leitura', () => {
     const root = mountArea();
-    backend.expectOne(CARDS_URL).flush(
-      { title: 'synthetic private detail' },
-      { status: 503, statusText: 'Service Unavailable' },
-    );
+    backend
+      .expectOne(CARDS_URL)
+      .flush(
+        { title: 'synthetic private detail' },
+        { status: 503, statusText: 'Service Unavailable' },
+      );
     backend.expectOne(SYNC_STATE_URL).flush(syncStateResponse());
     backend.expectOne(ON_ENTRY_URL).flush({ decision: 'not_required' });
     fixture!.detectChanges();
@@ -447,10 +610,9 @@ describe('Área protegida de cartões e conexão', () => {
     ) as HTMLButtonElement;
     retryButton.click();
     fixture!.detectChanges();
-    backend.expectOne(CARDS_URL).flush(
-      { title: 'private auth detail' },
-      { status: 401, statusText: 'Unauthorized' },
-    );
+    backend
+      .expectOne(CARDS_URL)
+      .flush({ title: 'private auth detail' }, { status: 401, statusText: 'Unauthorized' });
     backend.expectOne(SYNC_STATE_URL).flush(syncStateResponse());
     TestBed.tick();
     fixture!.detectChanges();

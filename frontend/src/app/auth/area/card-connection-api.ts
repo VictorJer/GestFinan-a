@@ -11,13 +11,25 @@ export interface SessionScopedResponse<T> {
   readonly value: T;
 }
 
-/** Contém somente os campos permitidos pelo DTO de cartões; dados de limite ou da origem são descartados. */
+/** Mantém somente valores confirmados e metadados permitidos; UUIDs de coleta e dados externos são descartados. */
 export interface CardSummary {
   readonly id: string;
   readonly name: string | null;
   readonly lastFour: string | null;
   readonly currencyCode: string;
+  readonly totalCreditLimit: string | null;
+  readonly totalCreditLimitCurrencyCode: string | null;
+  readonly totalCreditLimitConfirmedAtUtc: string | null;
+  readonly availableCreditLimit: string | null;
+  readonly availableCreditLimitCurrencyCode: string | null;
+  readonly availableCreditLimitConfirmedAtUtc: string | null;
+  readonly committedLimitPercent: string | null;
+  readonly committedLimitPercentRange: CommittedLimitPercentRange | null;
+  readonly committedLimitConfirmedAtUtc: string | null;
 }
+
+/** Classificação matemática do backend; não é inferida do preenchimento visual do medidor. */
+export type CommittedLimitPercentRange = 'belowZero' | 'withinRange' | 'above100';
 
 /** Resume a execução mais recente sem assumir cobertura quando o backend a declara desconhecida. */
 export interface ConnectionSyncExecution {
@@ -181,7 +193,7 @@ function asRecord(value: unknown): Record<string, unknown> | null {
   return value as Record<string, unknown>;
 }
 
-// Projeta a allowlist do endpoint e conserva null nos campos opcionais sem inventar apresentação.
+// Projeta limites como texto decimal exato, preserva campos legados ausentes como null e descarta dados extras.
 function parseCardsResponse(payload: unknown): readonly CardSummary[] {
   if (!Array.isArray(payload)) {
     throw new CardConnectionPayloadError();
@@ -200,13 +212,181 @@ function parseCardsResponse(payload: unknown): readonly CardSummary[] {
       throw new CardConnectionPayloadError();
     }
 
+    const totalCreditLimit = nullableCanonicalLimit(card['totalCreditLimit']);
+    const totalCreditLimitCurrencyCode = nullableCurrencyCode(card['totalCreditLimitCurrencyCode']);
+    const totalCreditLimitConfirmedAtUtc = nullableUtcTimestamp(
+      card['totalCreditLimitConfirmedAtUtc'],
+    );
+    const availableCreditLimit = nullableCanonicalLimit(card['availableCreditLimit']);
+    const availableCreditLimitCurrencyCode = nullableCurrencyCode(
+      card['availableCreditLimitCurrencyCode'],
+    );
+    const availableCreditLimitConfirmedAtUtc = nullableUtcTimestamp(
+      card['availableCreditLimitConfirmedAtUtc'],
+    );
+    const committedLimitPercent = nullableCanonicalPercent(card['committedLimitPercent']);
+    const committedLimitPercentRange = nullablePercentRange(card['committedLimitPercentRange']);
+    const committedLimitConfirmedAtUtc = nullableUtcTimestamp(card['committedLimitConfirmedAtUtc']);
+
+    // A moeda é própria de um valor conhecido; não se reaproveita a moeda atual para completar limite legado.
+    if (
+      !isConsistentLimitMetadata(
+        totalCreditLimit,
+        totalCreditLimitCurrencyCode,
+        totalCreditLimitConfirmedAtUtc,
+      ) ||
+      !isConsistentLimitMetadata(
+        availableCreditLimit,
+        availableCreditLimitCurrencyCode,
+        availableCreditLimitConfirmedAtUtc,
+      )
+    ) {
+      throw new CardConnectionPayloadError();
+    }
+
+    // Percentual, faixa e data são indivisíveis; a resposta só é aceita com limites/moeda/instante coerentes.
+    const hasPercentageMetadata =
+      committedLimitPercent !== null ||
+      committedLimitPercentRange !== null ||
+      committedLimitConfirmedAtUtc !== null;
+    if (
+      hasPercentageMetadata &&
+      (committedLimitPercent === null ||
+        committedLimitPercentRange === null ||
+        committedLimitConfirmedAtUtc === null ||
+        totalCreditLimit === null ||
+        availableCreditLimit === null ||
+        totalCreditLimitCurrencyCode === null ||
+        totalCreditLimitCurrencyCode !== availableCreditLimitCurrencyCode ||
+        totalCreditLimitConfirmedAtUtc === null ||
+        totalCreditLimitConfirmedAtUtc !== availableCreditLimitConfirmedAtUtc ||
+        committedLimitConfirmedAtUtc !== totalCreditLimitConfirmedAtUtc ||
+        !isConsistentPercentRange(committedLimitPercent, committedLimitPercentRange))
+    ) {
+      throw new CardConnectionPayloadError();
+    }
+
     return {
       id: card['id'],
       name: card['name'],
       lastFour: card['lastFour'],
       currencyCode: card['currencyCode'],
+      totalCreditLimit,
+      totalCreditLimitCurrencyCode,
+      totalCreditLimitConfirmedAtUtc,
+      availableCreditLimit,
+      availableCreditLimitCurrencyCode,
+      availableCreditLimitConfirmedAtUtc,
+      committedLimitPercent,
+      committedLimitPercentRange,
+      committedLimitConfirmedAtUtc,
     };
   });
+}
+
+// Campos monetários aceitam somente strings canônicas Numeric(19,4), inclusive sinal e zero explícito.
+function nullableCanonicalLimit(value: unknown): string | null {
+  if (value === undefined || value === null) {
+    return null;
+  }
+
+  if (typeof value !== 'string' || !/^-?(?:0|[1-9]\d{0,14})\.\d{4}$/.test(value)) {
+    throw new CardConnectionPayloadError();
+  }
+
+  return value;
+}
+
+// Percentual permite magnitude negativa ou superior a cem sem converter o texto financeiro para Number.
+function nullableCanonicalPercent(value: unknown): string | null {
+  if (value === undefined || value === null) {
+    return null;
+  }
+
+  if (
+    typeof value !== 'string' ||
+    !/^-?(?:0|[1-9]\d{0,21})\.\d{2}$/.test(value) ||
+    /^-0\.00$/.test(value)
+  ) {
+    throw new CardConnectionPayloadError();
+  }
+
+  return value;
+}
+
+// CurrencyCode não pode ser vazio ou ter espaços periféricos; códigos desconhecidos continuam sendo dados da origem.
+function nullableCurrencyCode(value: unknown): string | null {
+  if (value === undefined || value === null) {
+    return null;
+  }
+
+  if (typeof value !== 'string' || value.length === 0 || value.trim() !== value) {
+    throw new CardConnectionPayloadError();
+  }
+
+  return value;
+}
+
+// Timestamps próprios precisam permanecer UTC explícito e válidos; a interface não completa datas ausentes.
+function nullableUtcTimestamp(value: unknown): string | null {
+  if (value === undefined || value === null) {
+    return null;
+  }
+
+  if (
+    typeof value !== 'string' ||
+    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,7})?(?:Z|\+00:00)$/.test(value) ||
+    !Number.isFinite(Date.parse(value))
+  ) {
+    throw new CardConnectionPayloadError();
+  }
+
+  return value;
+}
+
+// Proveniência monetária não pode aparecer sem valor confirmado nem ser completada pela moeda da conta atual.
+function isConsistentLimitMetadata(
+  amount: string | null,
+  currencyCode: string | null,
+  confirmedAtUtc: string | null,
+): boolean {
+  return amount === null ? currencyCode === null && confirmedAtUtc === null : currencyCode !== null;
+}
+
+// Faixa classificada antes do arredondamento deve concordar com a borda do percentual textual recebido.
+function isConsistentPercentRange(percent: string, range: CommittedLimitPercentRange): boolean {
+  const hundredths = signedDecimalToBigInt(percent, 2);
+  const hundredPercent = 10_000n;
+  switch (range) {
+    case 'belowZero':
+      return hundredths <= 0n;
+    case 'withinRange':
+      return hundredths >= 0n && hundredths <= hundredPercent;
+    case 'above100':
+      return hundredths >= hundredPercent;
+  }
+}
+
+// Converte uma representação canônica em inteiro escalado para comparações sem precisão binária.
+function signedDecimalToBigInt(value: string, fractionDigits: number): bigint {
+  const negative = value.startsWith('-');
+  const unsigned = negative ? value.slice(1) : value;
+  const [whole, fraction] = unsigned.split('.');
+  const scaled = BigInt(whole) * 10n ** BigInt(fractionDigits) + BigInt(fraction);
+  return negative ? -scaled : scaled;
+}
+
+// Rejeita faixas desconhecidas sem ecoar o conteúdo recebido na mensagem de erro.
+function nullablePercentRange(value: unknown): CommittedLimitPercentRange | null {
+  if (value === undefined || value === null) {
+    return null;
+  }
+
+  if (value === 'belowZero' || value === 'withinRange' || value === 'above100') {
+    return value;
+  }
+
+  throw new CardConnectionPayloadError();
 }
 
 // Valida timestamps apenas como texto/null e preserva a cobertura desconhecida literalmente.

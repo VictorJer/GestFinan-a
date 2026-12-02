@@ -1,4 +1,5 @@
 import { Component, computed, effect, inject, OnDestroy, OnInit } from '@angular/core';
+import { CardSummary } from './card-connection-api';
 import { CardConnectionReadFailure, CardConnectionStateService } from './card-connection-state';
 import { SessionService } from '../session';
 import { SyncIntentCoordinator, SyncIntentMode } from './sync-intent-coordinator';
@@ -43,7 +44,9 @@ export class AuthenticatedAreaPage implements OnInit, OnDestroy {
       const trackingStatus = this.syncRunTracker.state().status;
       const intent = [state.manual, state.onEntry].find(
         (attempt) =>
-          (attempt.status === 'accepted' || attempt.status === 'active' || attempt.status === 'tracking' ||
+          (attempt.status === 'accepted' ||
+            attempt.status === 'active' ||
+            attempt.status === 'tracking' ||
             (attempt.status === 'unconfirmed' && trackingStatus === 'idle')) &&
           attempt.syncRunId !== null,
       );
@@ -100,6 +103,70 @@ export class AuthenticatedAreaPage implements OnInit, OnDestroy {
       timeStyle: 'short',
       timeZone: 'UTC',
     }).format(new Date(value))} UTC`;
+  }
+
+  // Formata strings decimais canônicas com separadores pt-BR sem convertê-las em Number ou moeda binária.
+  formatCreditLimit(amount: string | null, currencyCode: string | null): string {
+    if (amount === null || currencyCode === null) {
+      return 'Não informado';
+    }
+
+    return `${currencyCode} ${formatCanonicalDecimal(amount)}`;
+  }
+
+  // Mostra a faixa matemática verdadeira mesmo quando o arredondamento textual alcança 0,00% ou 100,00%.
+  committedLimitPercentLabel(card: CardSummary): string {
+    const percent = card.committedLimitPercent;
+    if (percent === null || card.committedLimitPercentRange === null) {
+      return 'Percentual indisponível';
+    }
+
+    if (card.committedLimitPercentRange === 'belowZero' && percent === '0.00') {
+      return 'abaixo de 0% (diferença inferior a 0,01 ponto percentual)';
+    }
+
+    if (card.committedLimitPercentRange === 'above100' && percent === '100.00') {
+      return 'acima de 100% (diferença inferior a 0,01 ponto percentual)';
+    }
+
+    return `${formatCanonicalDecimal(percent)}%`;
+  }
+
+  // Explica a origem do resultado e as condições que o tornam indisponível sem mencionar gasto ou fatura.
+  committedLimitExplanation(card: CardSummary): string {
+    switch (card.committedLimitPercentRange) {
+      case 'belowZero':
+        return 'O limite disponível informado excede o limite total informado.';
+      case 'above100':
+        return 'O limite disponível informado é negativo.';
+      case 'withinRange':
+        return 'Cálculo baseado nos limites informados.';
+      default:
+        return 'O percentual depende de dois limites positivos e disponíveis, confirmados juntos na mesma moeda.';
+    }
+  }
+
+  // O texto associado ao meter anuncia resultado, faixa, confirmação e qualquer clamp exclusivamente visual.
+  committedLimitAccessibleDescription(card: CardSummary): string {
+    const confirmedAt = this.formatTimestamp(card.committedLimitConfirmedAtUtc);
+    const visualBoundary =
+      card.committedLimitPercentRange === 'belowZero'
+        ? 'O medidor visual está limitado a 0%.'
+        : card.committedLimitPercentRange === 'above100'
+          ? 'O medidor visual está limitado a 100%.'
+          : 'O medidor visual representa o percentual entre 0% e 100%.';
+
+    return (
+      `${this.committedLimitPercentLabel(card)}. ${this.committedLimitExplanation(card)} ` +
+      `Confirmação conjunta: ${confirmedAt}. ${visualBoundary}`
+    );
+  }
+
+  // Converte para Number somente após limitar centésimos inteiros a 0..10000 para desenhar o medidor nativo.
+  visualMeterValue(percent: string): number {
+    const hundredths = signedDecimalToBigInt(percent);
+    const clamped = hundredths < 0n ? 0n : hundredths > 10_000n ? 10_000n : hundredths;
+    return Number(clamped) / 100;
   }
 
   // Converte estados/categorias fechados para textos em português sem exibir códigos internos de falha.
@@ -230,14 +297,27 @@ export class AuthenticatedAreaPage implements OnInit, OnDestroy {
   }
 }
 
+// Agrupa a parte inteira por texto e mantém quatro ou duas casas originais sem round-trip numérico.
+function formatCanonicalDecimal(value: string): string {
+  const negative = value.startsWith('-');
+  const unsigned = negative ? value.slice(1) : value;
+  const [whole, fraction] = unsigned.split('.');
+  const groupedWhole = whole.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  return `${negative ? '-' : ''}${groupedWhole},${fraction}`;
+}
+
+// Converte somente percentuais já limitados pelo parser a centésimos inteiros para uso visual.
+function signedDecimalToBigInt(value: string): bigint {
+  const negative = value.startsWith('-');
+  const unsigned = negative ? value.slice(1) : value;
+  const [whole, fraction] = unsigned.split('.');
+  const hundredths = BigInt(whole) * 100n + BigInt(fraction);
+  return negative ? -hundredths : hundredths;
+}
+
 // Bloqueia ações concorrentes enquanto uma intenção está em trânsito, aceita, ativa ou sem reconciliação.
 function blocksAnotherIntent(status: string): boolean {
-  return [
-    'submitting',
-    'accepted',
-    'active',
-    'indeterminate',
-    'tracking',
-    'unconfirmed',
-  ].includes(status);
+  return ['submitting', 'accepted', 'active', 'indeterminate', 'tracking', 'unconfirmed'].includes(
+    status,
+  );
 }
