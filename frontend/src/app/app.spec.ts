@@ -168,7 +168,9 @@ describe('Página inicial pública', () => {
 
     expect(page.querySelector('section[aria-labelledby="home-title"]')).not.toBeNull();
     expect(page.querySelector('h1')?.textContent).toContain('Mais clareza');
+    expect(page.textContent).toContain('Entre para acessar sua área protegida');
     expect(page.querySelector('a[href="/login"]')?.textContent).toContain('Entrar');
+    expect(page.textContent).not.toContain('Sua sessão está ativa');
     expect(page.textContent).not.toMatch(/em preparação|em desenvolvimento/i);
     TestBed.inject(HttpTestingController).expectNone(() => true);
   });
@@ -185,9 +187,9 @@ describe('Página inicial pública', () => {
     await harness.navigateByUrl('/', HomePage);
     const page = harness.routeNativeElement as HTMLElement;
 
-    expect(page.querySelector('a[href="/area/visao"]')?.textContent).toContain(
-      'Abrir visão geral',
-    );
+    expect(page.textContent).toContain('Sua sessão está ativa. Continue na área protegida');
+    expect(page.textContent).not.toContain('Entre para acessar sua área protegida');
+    expect(page.querySelector('a[href="/area/visao"]')?.textContent).toContain('Abrir visão geral');
     TestBed.inject(HttpTestingController).expectNone(() => true);
   });
 
@@ -815,9 +817,19 @@ describe('Página inicial pública', () => {
     expect(fixture.nativeElement.innerHTML).not.toContain('synthetic-flow-token');
     flushAuthenticatedAreaStartup(TestBed.inject(HttpTestingController));
     fixture.detectChanges();
-    expect(fixture.nativeElement.textContent).toContain(
-      'Nenhum cartão nos dados persistidos',
+    expect(fixture.nativeElement.textContent).toContain('Nenhum cartão nos dados persistidos');
+
+    // A home após login orienta a continuar, sem reutilizar a chamada POST de entrada na área.
+    await router.navigateByUrl('/');
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('app-home')?.textContent).toContain(
+      'Sua sessão está ativa. Continue na área protegida',
     );
+    expect(fixture.nativeElement.querySelector('app-home')?.textContent).not.toContain(
+      'Entre para acessar sua área protegida',
+    );
+    TestBed.inject(HttpTestingController).expectNone((request) => request.method === 'POST');
 
     const exit = fixture.nativeElement.querySelector('nav.fixed button') as HTMLButtonElement;
     exit.click();
@@ -843,6 +855,18 @@ describe('Página inicial pública', () => {
     );
     expect(TestBed.inject(SessionService).currentSession()).toBeNull();
     expect(router.url).not.toContain('synthetic-flow-token');
+
+    // Depois do logout, a mesma rota pública volta ao convite de login sem ler dados protegidos.
+    await router.navigateByUrl('/');
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('app-home')?.textContent).toContain(
+      'Entre para acessar sua área protegida',
+    );
+    expect(fixture.nativeElement.querySelector('app-home')?.textContent).not.toContain(
+      'Sua sessão está ativa',
+    );
+    TestBed.inject(HttpTestingController).expectNone(() => true);
     fixture.destroy();
   });
 

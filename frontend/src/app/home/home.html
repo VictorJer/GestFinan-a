@@ -14,22 +14,32 @@
     >
       Mais clareza para organizar suas finanças.
     </h1>
-    <p class="mt-5 max-w-xl text-base leading-7 text-finora-muted sm:text-lg sm:leading-8">
-      Consulte os dados disponíveis e organize seus investimentos. Entre para acessar sua área
-      protegida; esta página não consulta informações financeiras.
-    </p>
+    <!-- A mensagem descreve a sessão local e não divulga dados nem inicia consultas financeiras. -->
+    @if (isAuthenticated()) {
+      <p class="mt-5 max-w-xl text-base leading-7 text-finora-muted sm:text-lg sm:leading-8">
+        Sua sessão está ativa. Continue na área protegida para consultar as informações disponíveis;
+        esta página não consulta informações financeiras.
+      </p>
+    } @else {
+      <p class="mt-5 max-w-xl text-base leading-7 text-finora-muted sm:text-lg sm:leading-8">
+        Entre para acessar sua área protegida e consultar as informações disponíveis; esta página
+        não consulta informações financeiras.
+      </p>
+    }
     <!-- Direciona visitantes ao login e sessões válidas à visão descritiva, sem iniciar consultas. -->
     <div class="mt-8">
       @if (isAuthenticated()) {
         <a
           class="inline-flex min-h-11 items-center justify-center rounded-finora-control bg-finora-brand px-5 py-3 font-semibold text-white transition hover:bg-finora-brand/90 focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-finora-brand"
           routerLink="/area/visao"
-        >Abrir visão geral</a>
+          >Abrir visão geral</a
+        >
       } @else {
         <a
           class="inline-flex min-h-11 items-center justify-center rounded-finora-control bg-finora-brand px-5 py-3 font-semibold text-white transition hover:bg-finora-brand/90 focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-finora-brand"
           routerLink="/login"
-        >Entrar</a>
+          >Entrar</a
+        >
       }
     </div>
   </div>
