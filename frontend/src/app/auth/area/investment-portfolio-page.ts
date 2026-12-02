@@ -10,6 +10,7 @@ import {
   InvestmentPortfolioFailure,
   InvestmentPortfolioStateService,
 } from './investment-portfolio-state';
+import { isMoneyInputAtMost, MONEY_INPUT_PATTERN, parseMoneyInput } from './money-input';
 
 /** Opções públicas do formulário; o código enviado continua estável e o rótulo é apresentado em português. */
 const INVESTMENT_CLASS_OPTIONS: readonly {
@@ -21,8 +22,9 @@ const INVESTMENT_CLASS_OPTIONS: readonly {
   { value: 'real_estate_funds', label: 'Fundos imobiliários' },
 ];
 
-/** Os formulários exigem a mesma forma decimal canônica enviada à API, sem campo do tipo number. */
-const ITEM_MONEY_PATTERN = '^(?:0|[1-9]\\d{0,16})\\.\\d{2}$';
+// Reflete o limite numeric(19,2) da posição e o estado neutro inicial das validações por campo.
+const MAXIMUM_ITEM_AMOUNT = '99999999999999999.99';
+const EMPTY_MONEY_ERRORS = { appliedAmount: null, currentAmount: null } as const;
 
 // Apresenta CRUD e resumo do backend sem converter valores monetários para precisão binária.
 @Component({
@@ -35,10 +37,14 @@ export class InvestmentPortfolioPage implements OnInit, OnDestroy {
 
   readonly state = this.portfolioState.view;
   readonly classOptions = INVESTMENT_CLASS_OPTIONS;
-  readonly moneyPattern = ITEM_MONEY_PATTERN;
+  readonly moneyPattern = MONEY_INPUT_PATTERN;
   readonly editingId = signal<string | null>(null);
   readonly deleteConfirmationId = signal<string | null>(null);
   readonly operationMessage = signal<string | null>(null);
+  // Liga cada erro de formato/limite ao campo correspondente sem perder o texto digitado.
+  readonly moneyErrors = signal<{ appliedAmount: string | null; currentAmount: string | null }>(
+    EMPTY_MONEY_ERRORS,
+  );
   readonly draft = signal<InvestmentInput>({
     name: '',
     class: 'fixed_income',
@@ -57,7 +63,7 @@ export class InvestmentPortfolioPage implements OnInit, OnDestroy {
     this.portfolioState.cancelPendingRead();
   }
 
-  // Mantém os campos de texto como strings, sem parseFloat ou normalização binária de centavos.
+  // Mantém o texto original para edição e apresenta erro localizado sem converter centavos para Number.
   updateTextField(field: 'name' | 'appliedAmount' | 'currentAmount', event: Event): void {
     const target = event.target as { value?: unknown } | null;
     if (target === null || typeof target.value !== 'string') {
@@ -65,6 +71,12 @@ export class InvestmentPortfolioPage implements OnInit, OnDestroy {
     }
 
     this.draft.update((draft) => ({ ...draft, [field]: target.value as string }));
+    if (field !== 'name') {
+      this.moneyErrors.update((errors) => ({
+        ...errors,
+        [field]: this.moneyInputError(target.value as string),
+      }));
+    }
   }
 
   // Só códigos de classe conhecidos podem sair do controle nativo do formulário.
@@ -89,12 +101,30 @@ export class InvestmentPortfolioPage implements OnInit, OnDestroy {
       return;
     }
 
+    // A fronteira do formulário converte somente a notação; a API ainda recebe texto canônico validado.
+    const draft = this.draft();
+    const appliedAmount = parseMoneyInput(draft.appliedAmount);
+    const currentAmount = parseMoneyInput(draft.currentAmount);
+    const errors = {
+      appliedAmount: this.moneyInputError(draft.appliedAmount),
+      currentAmount: this.moneyInputError(draft.currentAmount),
+    };
+    this.moneyErrors.set(errors);
+    if (errors.appliedAmount !== null || errors.currentAmount !== null) {
+      return;
+    }
+
+    if (appliedAmount === null || currentAmount === null) {
+      return;
+    }
+
     const id = this.editingId();
     this.operationMessage.set(null);
+    const input: InvestmentInput = { ...draft, appliedAmount, currentAmount };
     const request =
       id === null
-        ? this.portfolioState.createInvestment(this.draft())
-        : this.portfolioState.updateInvestment(id, this.draft());
+        ? this.portfolioState.createInvestment(input)
+        : this.portfolioState.updateInvestment(id, input);
     const successMessage =
       id === null
         ? 'Cadastro confirmado pelo servidor. A carteira está sendo atualizada.'
@@ -111,6 +141,7 @@ export class InvestmentPortfolioPage implements OnInit, OnDestroy {
 
     this.deleteConfirmationId.set(null);
     this.operationMessage.set(null);
+    this.moneyErrors.set(EMPTY_MONEY_ERRORS);
     this.editingId.set(item.id);
     this.draft.set({
       name: item.name,
@@ -178,6 +209,23 @@ export class InvestmentPortfolioPage implements OnInit, OnDestroy {
     const groupedInteger = parts[2].replace(/\B(?=(\d{3})+(?!\d))/g, '.');
     const sign = parts[1] === '-' ? '-' : '';
     return `${sign}R$\u00a0${groupedInteger},${parts[3]}`;
+  }
+
+  // Bloqueia agrupamento inválido e valores acima do limite persistível sem remover o rascunho.
+  private moneyInputError(value: string): string | null {
+    if (value.length === 0) {
+      return null;
+    }
+
+    if (parseMoneyInput(value) === null) {
+      return 'Use 1234,56 ou 1.234,56; também é aceito o formato 1234.56.';
+    }
+
+    if (!isMoneyInputAtMost(value, MAXIMUM_ITEM_AMOUNT)) {
+      return 'O limite para cada valor é R$ 99.999.999.999.999.999,99.';
+    }
+
+    return null;
   }
 
   // Traduz somente os códigos fechados do catálogo e mantém saída fixa para qualquer valor inesperado.
@@ -259,6 +307,7 @@ export class InvestmentPortfolioPage implements OnInit, OnDestroy {
   // Limpa o identificador editado e os valores para impedir reaproveitamento involuntário do formulário.
   private resetForm(): void {
     this.editingId.set(null);
+    this.moneyErrors.set(EMPTY_MONEY_ERRORS);
     this.draft.set({
       name: '',
       class: 'fixed_income',

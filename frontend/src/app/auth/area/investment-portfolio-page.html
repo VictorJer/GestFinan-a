@@ -111,7 +111,7 @@
     }
   </section>
 
-  <!-- O formulário nativo mantém rótulos, validação de teclado e strings monetárias sem conversão. -->
+  <!-- O formulário mantém rótulos e rascunhos textuais; a conversão ocorre só antes da mutação. -->
   <section
     aria-labelledby="investment-form-title"
     class="rounded-finora-panel border border-finora-line bg-finora-surface p-5 sm:p-7"
@@ -188,15 +188,29 @@
           name="appliedAmount"
           type="text"
           inputmode="decimal"
-          maxlength="20"
+          maxlength="25"
           required
           [pattern]="moneyPattern"
-          aria-describedby="investment-money-help"
+          [attr.aria-invalid]="moneyErrors().appliedAmount !== null ? 'true' : null"
+          [attr.aria-describedby]="
+            moneyErrors().appliedAmount
+              ? 'investment-money-help investment-applied-amount-error'
+              : 'investment-money-help'
+          "
           [value]="draft().appliedAmount"
           [disabled]="isSaving()"
           (input)="updateTextField('appliedAmount', $event)"
           class="min-h-11 w-full rounded-finora-control border border-finora-line bg-white px-3 py-2 outline-finora-brand focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 disabled:opacity-60"
         />
+        @if (moneyErrors().appliedAmount; as error) {
+          <p
+            id="investment-applied-amount-error"
+            class="mt-1 text-sm leading-5 text-amber-950"
+            role="alert"
+          >
+            {{ error }}
+          </p>
+        }
       </div>
 
       <div>
@@ -208,20 +222,34 @@
           name="currentAmount"
           type="text"
           inputmode="decimal"
-          maxlength="20"
+          maxlength="25"
           required
           [pattern]="moneyPattern"
-          aria-describedby="investment-money-help"
+          [attr.aria-invalid]="moneyErrors().currentAmount !== null ? 'true' : null"
+          [attr.aria-describedby]="
+            moneyErrors().currentAmount
+              ? 'investment-money-help investment-current-amount-error'
+              : 'investment-money-help'
+          "
           [value]="draft().currentAmount"
           [disabled]="isSaving()"
           (input)="updateTextField('currentAmount', $event)"
           class="min-h-11 w-full rounded-finora-control border border-finora-line bg-white px-3 py-2 outline-finora-brand focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 disabled:opacity-60"
         />
+        @if (moneyErrors().currentAmount; as error) {
+          <p
+            id="investment-current-amount-error"
+            class="mt-1 text-sm leading-5 text-amber-950"
+            role="alert"
+          >
+            {{ error }}
+          </p>
+        }
       </div>
 
       <p id="investment-money-help" class="text-xs leading-5 text-finora-muted sm:col-span-2">
-        Informe BRL com ponto e duas casas, sem separador de milhar (por exemplo, 1234.50). Zero é
-        permitido. Os valores são enviados sem arredondamento.
+        Use vírgula decimal e agrupamento brasileiro quando necessário (por exemplo, 1.234,50); o
+        formato 1234.50 também é aceito. Zero é permitido e a API recebe sempre ponto e duas casas.
       </p>
 
       <!-- Mantém contraste do comando durante uma gravação sem permitir novo envio. -->

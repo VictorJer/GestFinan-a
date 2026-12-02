@@ -156,9 +156,10 @@ describe('Página do simulador de aportes', () => {
       }
     });
     const invalidCases = [
-      ['simulation-initial-amount', '1,00', 'Use ponto e exatamente duas casas decimais'],
+      ['simulation-initial-amount', '1,234.56', 'Use vírgula e duas casas decimais'],
       ['simulation-monthly-contribution', '1000000.01', 'O limite para este campo'],
       ['simulation-annual-rate', '50.01', 'O limite para este campo'],
+      ['simulation-annual-rate', '10,00', 'Use ponto e exatamente duas casas decimais'],
       ['simulation-years', '1.5', 'número inteiro de 1 a 30 anos'],
     ] as const;
 
@@ -175,6 +176,49 @@ describe('Página do simulador de aportes', () => {
 
     expect(root.querySelector('svg')).toBeNull();
     expect(root.textContent).not.toContain('R$\u00a0820,00');
+    fixture.destroy();
+  });
+
+  // A UI conserva a digitação localizada, mas publica somente valores canônicos e limites inclusivos.
+  it('normaliza BRL e aceita centavos mínimos e tetos do simulador', () => {
+    const fixture = createPage();
+    const root = fixture.nativeElement as HTMLElement;
+    const initialAmount = root.querySelector<HTMLInputElement>('#simulation-initial-amount')!;
+    const monthlyContribution = root.querySelector<HTMLInputElement>(
+      '#simulation-monthly-contribution',
+    )!;
+
+    initialAmount.value = '1.234,56';
+    initialAmount.dispatchEvent(new Event('input', { bubbles: true }));
+    monthlyContribution.value = '0,01';
+    monthlyContribution.dispatchEvent(new Event('input', { bubbles: true }));
+    fixture.detectChanges();
+
+    expect(fixture.page.draft().initialAmount).toBe('1.234,56');
+    expect(fixture.page.draft().monthlyContribution).toBe('0,01');
+    expect(fixture.state.updateInput).toHaveBeenLastCalledWith({
+      initialAmount: '1234.56',
+      monthlyContribution: '0.01',
+      annualRatePercent: '10.00',
+      years: 5,
+    });
+    expect(fixture.page.fieldErrors().initialAmount).toBeNull();
+    expect(fixture.page.fieldErrors().monthlyContribution).toBeNull();
+
+    initialAmount.value = '10.000.000,00';
+    initialAmount.dispatchEvent(new Event('input', { bubbles: true }));
+    monthlyContribution.value = '1.000.000,00';
+    monthlyContribution.dispatchEvent(new Event('input', { bubbles: true }));
+    fixture.detectChanges();
+
+    expect(fixture.state.updateInput).toHaveBeenLastCalledWith({
+      initialAmount: '10000000.00',
+      monthlyContribution: '1000000.00',
+      annualRatePercent: '10.00',
+      years: 5,
+    });
+    expect(initialAmount.maxLength).toBe(13);
+    expect(monthlyContribution.maxLength).toBe(12);
     fixture.destroy();
   });
 

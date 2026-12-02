@@ -46,7 +46,7 @@
           name="initialAmount"
           type="text"
           inputmode="decimal"
-          maxlength="11"
+          maxlength="13"
           required
           [pattern]="initialAmountPattern"
           [attr.aria-invalid]="fieldErrors().initialAmount !== null"
@@ -82,7 +82,7 @@
           name="monthlyContribution"
           type="text"
           inputmode="decimal"
-          maxlength="10"
+          maxlength="12"
           required
           [pattern]="monthlyContributionPattern"
           [attr.aria-invalid]="fieldErrors().monthlyContribution !== null"
@@ -172,8 +172,9 @@
       </div>
 
       <p class="text-xs leading-5 text-finora-muted sm:col-span-2">
-        Valores monetários e taxa usam ponto e duas casas decimais, sem separador de milhar (por
-        exemplo, 1234.50). A projeção é atualizada após uma breve pausa na edição.
+        Valores monetários aceitam vírgula decimal e agrupamento brasileiro (1.234,56), ou o formato
+        canônico 1234.56. Taxa usa ponto e duas casas; prazo permanece inteiro. A projeção é
+        atualizada após uma breve pausa na edição.
       </p>
     </form>
 
