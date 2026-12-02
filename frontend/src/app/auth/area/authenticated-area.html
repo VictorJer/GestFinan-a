@@ -18,7 +18,7 @@
       >{{ message }}</p>
     }
 
-    <!-- Controles nomeados preservam foco e contraste inativo sem expor chave ou resposta remota. -->
+    <!-- Controles preservam foco/contraste; a releitura usa a execução já aceita sem criar nova intenção. -->
     <div class="mt-5 flex flex-wrap gap-3">
       <button
         type="button"
@@ -39,8 +39,9 @@
         <button
           type="button"
           class="inline-flex min-h-11 items-center justify-center rounded-finora-control border border-finora-line bg-white px-4 py-3 text-sm font-semibold text-finora-brand outline-finora-brand focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2"
-          (click)="refreshSnapshots()"
-        >Reconsultar cartões e estado</button>
+          [disabled]="tracking().rechecking"
+          (click)="recheckSyncRun()"
+        >{{ tracking().rechecking ? 'Consultando execução…' : 'Reconsultar mesma execução' }}</button>
       }
     </div>
     <p class="mt-3 text-xs leading-5 text-finora-muted">

@@ -16,6 +16,8 @@ export interface SyncRunTrackingState {
   readonly status: SyncRunTrackingStatus;
   readonly syncRunId: string | null;
   readonly failure: SyncRunTrackingFailure | null;
+  readonly rechecking: boolean;
+  readonly lastObservedState: 'pending' | 'running' | null;
 }
 
 interface StoredTrackingState extends SyncRunTrackingState {
@@ -26,6 +28,8 @@ const IDLE_TRACKING_STATE: StoredTrackingState = {
   status: 'idle',
   syncRunId: null,
   failure: null,
+  rechecking: false,
+  lastObservedState: null,
   generation: null,
 };
 
@@ -50,13 +54,21 @@ export class SyncRunTracker {
     const generation = this.session.currentSession()?.generation ?? null;
     const state = this.storedState();
     if (generation === null || state.generation !== generation) {
-      return { status: 'idle', syncRunId: null, failure: null } satisfies SyncRunTrackingState;
+      return {
+        status: 'idle',
+        syncRunId: null,
+        failure: null,
+        rechecking: false,
+        lastObservedState: null,
+      } satisfies SyncRunTrackingState;
     }
 
     return {
       status: state.status,
       syncRunId: state.syncRunId,
       failure: state.failure,
+      rechecking: state.rechecking,
+      lastObservedState: state.lastObservedState,
     };
   });
 
@@ -93,6 +105,8 @@ export class SyncRunTracker {
       status: 'tracking',
       syncRunId,
       failure: null,
+      rechecking: false,
+      lastObservedState: null,
       generation: activeSession.generation,
     });
     this.deadlineTimer = setTimeout(
@@ -100,6 +114,65 @@ export class SyncRunTracker {
       MAX_TRACKING_DURATION_MS,
     );
     this.poll();
+  }
+
+  // Após o limite local, consulta uma única vez a mesma execução e mantém bloqueios até estado terminal conhecido.
+  recheckSameRun(): void {
+    const generation = this.activeGeneration;
+    const syncRunId = this.activeSyncRunId;
+    const state = this.storedState();
+    if (
+      generation === null ||
+      syncRunId === null ||
+      state.status !== 'unconfirmed' ||
+      state.rechecking ||
+      this.request !== null ||
+      !this.isCurrentGeneration(generation)
+    ) {
+      return;
+    }
+
+    this.storedState.set({ ...state, rechecking: true, lastObservedState: null });
+    const request = this.api.getSyncRunStatus(syncRunId).subscribe({
+      next: (response) => {
+        if (!this.isCurrentGeneration(generation) || response.generation !== generation) {
+          this.stop();
+          return;
+        }
+
+        this.request = null;
+        if (isTerminal(response.value)) {
+          this.refreshAfterTerminal(response.value, generation);
+          return;
+        }
+
+        const observedState = toObservedActiveState(response.value.state);
+        this.storedState.update((current) => ({
+          ...current,
+          rechecking: false,
+          lastObservedState: observedState,
+          failure: observedState === null ? 'invalid-response' : current.failure,
+        }));
+      },
+      error: (error: unknown) => {
+        if (!this.isCurrentGeneration(generation)) {
+          this.stop();
+          return;
+        }
+
+        this.request = null;
+        this.storedState.update((current) => ({
+          ...current,
+          rechecking: false,
+          lastObservedState: null,
+          failure: classifyTrackingFailure(error),
+        }));
+      },
+    });
+
+    if (!request.closed) {
+      this.request = request;
+    }
   }
 
   // Cancela leitura/timers quando a pessoa sai da área; a próxima entrada pode retomar o mesmo ID.
@@ -235,7 +308,14 @@ export class SyncRunTracker {
     this.snapshotRequest?.unsubscribe();
     this.request = null;
     this.snapshotRequest = null;
-    this.storedState.set({ status, syncRunId, failure, generation });
+    this.storedState.set({
+      status,
+      syncRunId,
+      failure,
+      rechecking: false,
+      lastObservedState: null,
+      generation,
+    });
     this.coordinator.resolveTrackedRun(
       syncRunId,
       status === 'failed' ? 'execution-failed' : status,
@@ -264,6 +344,18 @@ export class SyncRunTracker {
 function isTerminal(run: SyncRunStatus): boolean {
   const state = run.state.toLowerCase();
   return state === 'succeeded' || state === 'failed';
+}
+
+// Só conserva os estados ativos reconhecidos; códigos novos não liberam a intenção nem aparecem como texto remoto.
+function toObservedActiveState(state: string): 'pending' | 'running' | null {
+  switch (state.toLowerCase()) {
+    case 'pending':
+      return 'pending';
+    case 'running':
+      return 'running';
+    default:
+      return null;
+  }
 }
 
 // Reduz falhas de consulta a categorias estáveis sem guardar corpo, URL ou texto da API.
