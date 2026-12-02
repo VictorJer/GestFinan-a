@@ -16,11 +16,50 @@ const RECURRENCE_CANDIDATES_URL = `${TRANSACTIONS_URL}/recurrence-candidates`;
 const RECURRENCE_EVALUATE_URL = `${RECURRENCE_CANDIDATES_URL}/evaluate`;
 const CARD_ID = '2a990192-cb59-43eb-8520-cfef6a0e3e40';
 const CATEGORY_ID = '6e209084-7488-4d97-930f-10f52df4b116';
+// Mantém IDs sintéticos distintos para reproduzir chegada tardia e associação ausente do catálogo.
+const FOOD_CATEGORY_ID = '4cd54708-64b7-4f46-ae67-23ed715e7f1e';
+const HEALTH_CATEGORY_ID = 'cfca5f9c-5fa0-4b6a-8acd-55bdbf904b27';
+const MISSING_CATEGORY_ID = 'ae5f78c8-d8e1-4be4-9de4-1e0e47d9a683';
 const MOVEMENT_ID = '5b76333c-6d8e-4d9e-aac6-3a6096f97ab1';
 const CREATED_CATEGORY_ID = '11b8435c-912c-4528-9e5d-89c924f950a2';
 const RECURRENCE_CANDIDATE_ID = 'f2ea634d-9f08-4bc0-9319-521b773844e3';
 const SECOND_MOVEMENT_ID = '64965e38-e2e3-4b52-afd2-6bb1cfcf2450';
 const THIRD_MOVEMENT_ID = '9a0cc19d-c360-4a93-8ba1-6f5353c8871d';
+
+// Espelha os 14 códigos SNAKE_CASE do controlador e um valor externo não contratado.
+const reasonLabelCases = [
+  { field: 'natureReason', code: 'MISSING_OPERATION_TYPE', label: 'Tipo de operação ausente' },
+  {
+    field: 'natureReason',
+    code: 'UNKNOWN_OPERATION_TYPE',
+    label: 'Tipo de operação não reconhecido',
+  },
+  {
+    field: 'natureReason',
+    code: 'CONTRADICTORY_TYPE_OR_SIGN',
+    label: 'Tipo e sinal contraditórios',
+  },
+  { field: 'dateReason', code: 'MISSING_REQUIRED_FIELD', label: 'Campo necessário ausente' },
+  { field: 'natureReason', code: 'UNSUPPORTED_CURRENCY', label: 'Moeda não compatível' },
+  { field: 'natureReason', code: 'NOT_PURCHASE', label: 'Não classificado como compra' },
+  { field: 'situationReason', code: 'NOT_EFFECTIVE', label: 'Não efetivado' },
+  { field: 'situationReason', code: 'UNKNOWN_STATUS', label: 'Situação não reconhecida' },
+  {
+    field: 'situationReason',
+    code: 'INVALID_INSTALLMENT',
+    label: 'Metadados de parcela inválidos',
+  },
+  { field: 'situationReason', code: 'FUTURE_INSTALLMENT', label: 'Parcela futura' },
+  { field: 'dateReason', code: 'INVALID_DATE', label: 'Data inválida' },
+  { field: 'dateReason', code: 'MISSING_DATE_OFFSET', label: 'Fuso horário ausente' },
+  { field: 'dateReason', code: 'TIME_ZONE_UNAVAILABLE', label: 'Fuso horário indisponível' },
+  { field: 'natureReason', code: 'UNLINKED_REFUND', label: 'Estorno sem vínculo' },
+  {
+    field: 'natureReason',
+    code: 'UNEXPECTED_EXTERNAL_REASON',
+    label: 'Motivo não reconhecido',
+  },
+] as const;
 
 let backend: HttpTestingController;
 let fixture: ComponentFixture<TransactionListPage> | undefined;
@@ -239,6 +278,7 @@ describe('Página protegida de movimentos', () => {
     const movementRow = rendered.querySelector('#movement-results-table tbody tr');
     const itemText = movementRow?.textContent ?? '';
     const categoryFilter = rendered.querySelector<HTMLSelectElement>('#movement-category-filter');
+    const movementDetails = rendered.querySelector<HTMLDetailsElement>('[data-movement-details]');
 
     expect(rendered.querySelectorAll('#movement-results-table tbody tr')).toHaveLength(1);
     expect(itemText).toContain('R$');
@@ -246,7 +286,7 @@ describe('Página protegida de movimentos', () => {
     expect(itemText).toContain('data original textual de origem');
     expect(itemText).toContain('2026-11-24');
     expect(itemText).toContain('Natureza não reconhecida');
-    expect(itemText).toContain('Motivo não reconhecido');
+    expect(itemText).toContain('Tipo de operação não reconhecido');
     expect(itemText).toContain('Pendente');
     expect(itemText).toContain('Não informadas');
     expect(itemText).toContain('Sem categoria');
@@ -260,15 +300,78 @@ describe('Página protegida de movimentos', () => {
     expect(rendered.textContent).not.toContain('PRIVATE_CODE');
     expect(rendered.querySelectorAll('canvas, svg')).toHaveLength(0);
     expect(rendered.querySelectorAll('#movement-results-table')).toHaveLength(1);
+    expect(movementDetails?.open).toBe(false);
+    expect(movementDetails?.querySelector('summary')?.textContent).toContain(
+      'Detalhes, metadados e ações',
+    );
     expect(rendered.querySelector('#movement-results-scroll')?.getAttribute('role')).toBe('region');
     expect(rendered.querySelector('#movement-results-scroll')?.className).toContain(
       'overflow-x-auto',
+    );
+    expect(rendered.querySelector('#movement-results-table')?.className).toContain(
+      'min-w-[1040px]',
     );
     expect(rendered.querySelector('#movement-results-scroll')?.getAttribute('tabindex')).toBe('0');
     expect(rendered.querySelector('#movement-results-table thead')?.textContent).toContain(
       'Valor individual',
     );
     expect(rendered.textContent).not.toMatch(/\b(?:saldo|soma|média|gráfico)\b/i);
+  });
+
+  // O disclosure nativo expõe as ações por teclado e mantém rascunhos ao recolher/reabrir.
+  it('preserva os rascunhos ao recolher e reabrir detalhes sem gravar', () => {
+    const page = openPage();
+    flushFilterOptions([recurrenceCandidate()]);
+    expectTransactionRequest().flush(
+      pageResponse([
+        movement({
+          categoryId: CATEGORY_ID,
+          note: 'Observação já salva',
+          installmentNumber: 2,
+          totalInstallments: 8,
+        }),
+      ]),
+    );
+    page.detectChanges();
+
+    const rendered = page.nativeElement as HTMLElement;
+    const details = rendered.querySelector<HTMLDetailsElement>('[data-movement-details]');
+    const summary = details?.querySelector<HTMLElement>('summary');
+    expect(details?.open).toBe(false);
+    expect(summary?.textContent).toContain('Detalhes, metadados e ações');
+    summary?.focus();
+    expect(document.activeElement).toBe(summary);
+    summary?.click();
+    page.detectChanges();
+    expect(details?.open).toBe(true);
+    expect(rendered.textContent).toContain('Parcela 2 de 8');
+    expect(rendered.textContent).toContain('Observação já salva');
+    expect(rendered.textContent).toContain('Sugestão: possível recorrência');
+
+    setControlValue(
+      rendered,
+      `#movement-category-editor-${MOVEMENT_ID}`,
+      '__virtual_null_category__',
+    );
+    setControlValue(rendered, `#movement-note-editor-${MOVEMENT_ID}`, 'Rascunho preservado');
+    page.detectChanges();
+    details!.open = false;
+    page.detectChanges();
+    summary?.click();
+    page.detectChanges();
+
+    expect(details?.open).toBe(true);
+    expect(
+      rendered.querySelector<HTMLSelectElement>(`#movement-category-editor-${MOVEMENT_ID}`)?.value,
+    ).toBe('__virtual_null_category__');
+    expect(
+      rendered.querySelector<HTMLTextAreaElement>(`#movement-note-editor-${MOVEMENT_ID}`)?.value,
+    ).toBe('Rascunho preservado');
+    expect(rendered.textContent).toContain('Categoria confirmadaPessoal');
+    backend.expectNone(
+      (request) => request.method === 'PATCH' && request.url.endsWith('/annotation'),
+    );
+    backend.expectNone((request) => request.method === 'PUT' && request.url.endsWith('/decision'));
   });
 
   // As três escolhas permanecem corrigíveis e são associadas ao movimento, sem criar outra lista.
@@ -712,6 +815,180 @@ describe('Página protegida de movimentos', () => {
     expect(rendered.textContent).toContain('Nota preservada');
   });
 
+  // Reproduz respostas fora de ordem e confere a seleção nativa sem permitir PATCH implícito.
+  it.each([
+    {
+      title: 'categoria Saúde',
+      categoryId: HEALTH_CATEGORY_ID,
+      preLoadLabel: 'Categoria não disponível',
+      confirmedLabel: 'Saúde',
+      selectedValue: HEALTH_CATEGORY_ID,
+      selectedText: 'Saúde',
+      selectedIndex: 2,
+    },
+    {
+      title: 'categoria nula',
+      categoryId: null,
+      preLoadLabel: 'Sem categoria',
+      confirmedLabel: 'Sem categoria',
+      selectedValue: '__virtual_null_category__',
+      selectedText: 'Sem categoria',
+      selectedIndex: 3,
+    },
+    {
+      title: 'categoria ausente do catálogo',
+      categoryId: MISSING_CATEGORY_ID,
+      preLoadLabel: 'Categoria não disponível',
+      confirmedLabel: 'Categoria não disponível',
+      selectedValue: '',
+      selectedText: 'Categoria não disponível',
+      selectedIndex: 0,
+    },
+  ])('mantém $title quando GET de movimentos precede o catálogo', (scenario) => {
+    const page = openPage();
+    backend
+      .expectOne(CARDS_URL)
+      .flush([{ id: CARD_ID, name: 'Cartão principal', lastFour: '1234', currencyCode: 'BRL' }]);
+    const categoriesRequest = backend.expectOne(CATEGORIES_URL);
+    backend.expectOne(RECURRENCE_CANDIDATES_URL).flush([]);
+    expectTransactionRequest().flush(pageResponse([movement({ categoryId: scenario.categoryId })]));
+    page.detectChanges();
+
+    const rendered = page.nativeElement as HTMLElement;
+    let editor = rendered.querySelector<HTMLSelectElement>('[data-category-editor]');
+    expect(editor?.disabled).toBe(true);
+    expect(rendered.textContent).toContain(scenario.preLoadLabel);
+
+    categoriesRequest.flush([
+      { id: FOOD_CATEGORY_ID, name: 'Alimentação', kind: 'system' },
+      { id: HEALTH_CATEGORY_ID, name: 'Saúde', kind: 'system' },
+      { id: null, name: 'Sem categoria', kind: 'unassigned' },
+    ]);
+    page.detectChanges();
+
+    editor = rendered.querySelector<HTMLSelectElement>('[data-category-editor]');
+    expect(editor?.value).toBe(scenario.selectedValue);
+    expect(editor?.selectedIndex).toBe(scenario.selectedIndex);
+    expect(editor?.selectedOptions[0]?.textContent?.trim()).toBe(scenario.selectedText);
+    expect(rendered.textContent).toContain(scenario.confirmedLabel);
+    backend.expectNone(
+      (request) => request.method === 'PATCH' && request.url.endsWith('/annotation'),
+    );
+  });
+
+  // Categoria, anotação e filtros têm rascunhos próprios e só uma confirmação explícita envia PATCH.
+  it('preserva categoria confirmada e rascunhos diante de erro e falha de releitura', () => {
+    const page = openPage();
+    backend
+      .expectOne(CARDS_URL)
+      .flush([{ id: CARD_ID, name: 'Cartão principal', lastFour: '1234', currencyCode: 'BRL' }]);
+    backend.expectOne(CATEGORIES_URL).flush([
+      { id: FOOD_CATEGORY_ID, name: 'Alimentação', kind: 'system' },
+      { id: HEALTH_CATEGORY_ID, name: 'Saúde', kind: 'system' },
+      { id: null, name: 'Sem categoria', kind: 'unassigned' },
+    ]);
+    backend.expectOne(RECURRENCE_CANDIDATES_URL).flush([]);
+    expectTransactionRequest().flush(
+      pageResponse([movement({ categoryId: HEALTH_CATEGORY_ID, note: 'Observação confirmada' })]),
+    );
+    page.detectChanges();
+
+    const rendered = page.nativeElement as HTMLElement;
+    setControlValue(rendered, '#movement-search-filter', 'filtro aplicado');
+    rendered.querySelector<HTMLButtonElement>('button[type="submit"]')?.click();
+    const appliedFilterRequest = expectTransactionRequest();
+    expect(appliedFilterRequest.request.params.get('search')).toBe('filtro aplicado');
+    appliedFilterRequest.flush(
+      pageResponse([movement({ categoryId: HEALTH_CATEGORY_ID, note: 'Observação confirmada' })]),
+    );
+    page.detectChanges();
+
+    setControlValue(rendered, '#movement-search-filter', 'rascunho de filtro');
+    setControlValue(rendered, `#movement-note-editor-${MOVEMENT_ID}`, 'Rascunho de observação');
+    setControlValue(rendered, `#movement-category-editor-${MOVEMENT_ID}`, FOOD_CATEGORY_ID);
+    page.detectChanges();
+
+    const editor = rendered.querySelector<HTMLSelectElement>(
+      `#movement-category-editor-${MOVEMENT_ID}`,
+    );
+    expect(rendered.textContent).toContain('Categoria confirmadaSaúde');
+    expect(editor?.value).toBe(FOOD_CATEGORY_ID);
+    expect(rendered.querySelector('dd.whitespace-pre-wrap')?.textContent).toContain(
+      'Observação confirmada',
+    );
+    expect(
+      rendered.querySelector<HTMLTextAreaElement>(`#movement-note-editor-${MOVEMENT_ID}`)?.value,
+    ).toBe('Rascunho de observação');
+    expect(page.componentInstance.draft().search).toBe('rascunho de filtro');
+    backend.expectNone(
+      (request) => request.method === 'PATCH' && request.url.endsWith('/annotation'),
+    );
+
+    rendered.querySelector<HTMLButtonElement>(`#save-movement-category-${MOVEMENT_ID}`)?.click();
+    const rejectedPatch = backend.expectOne(`${TRANSACTIONS_URL}/${MOVEMENT_ID}/annotation`);
+    expect(rejectedPatch.request.method).toBe('PATCH');
+    expect(rejectedPatch.request.body).toEqual({ categoryId: FOOD_CATEGORY_ID });
+    rejectedPatch.flush(
+      { detail: 'synthetic-private-error' },
+      { status: 409, statusText: 'Conflict' },
+    );
+    page.detectChanges();
+
+    expect(rendered.textContent).toContain('A categoria mudou ou não está mais disponível.');
+    expect(rendered.textContent).not.toContain('synthetic-private-error');
+    expect(rendered.textContent).toContain('Categoria confirmadaSaúde');
+    expect(editor?.value).toBe(FOOD_CATEGORY_ID);
+    expect(page.componentInstance.draft().search).toBe('rascunho de filtro');
+    backend.expectNone((request) => request.url === TRANSACTIONS_URL);
+
+    rendered.querySelector<HTMLButtonElement>(`#save-movement-category-${MOVEMENT_ID}`)?.click();
+    const confirmedPatch = backend.expectOne(`${TRANSACTIONS_URL}/${MOVEMENT_ID}/annotation`);
+    expect(confirmedPatch.request.body).toEqual({ categoryId: FOOD_CATEGORY_ID });
+    confirmedPatch.flush(
+      { categoryId: FOOD_CATEGORY_ID, note: 'Observação confirmada' },
+      { status: 200, statusText: 'OK' },
+    );
+    page.detectChanges();
+
+    const failedReread = expectTransactionRequest();
+    expect(failedReread.request.method).toBe('GET');
+    expect(failedReread.request.params.get('search')).toBe('filtro aplicado');
+    failedReread.flush(
+      { detail: 'synthetic-read-error' },
+      { status: 503, statusText: 'Service Unavailable' },
+    );
+    page.detectChanges();
+
+    expect(rendered.textContent).toContain('Categoria confirmadaAlimentação');
+    expect(rendered.textContent).toContain(
+      'Categoria salva; a leitura falhou e os dados visíveis são anteriores.',
+    );
+    expect(rendered.textContent).toContain('Observação confirmada');
+    expect(rendered.textContent).not.toContain('synthetic-read-error');
+    expect(editor?.value).toBe(FOOD_CATEGORY_ID);
+    expect(
+      rendered.querySelector<HTMLTextAreaElement>(`#movement-note-editor-${MOVEMENT_ID}`)?.value,
+    ).toBe('Rascunho de observação');
+    expect(page.componentInstance.draft().search).toBe('rascunho de filtro');
+    backend.expectNone(
+      (request) => request.method === 'PATCH' && request.url.endsWith('/annotation'),
+    );
+  });
+
+  // Cada código publicado recebe rótulo fixo; valores externos desconhecidos nunca são refletidos.
+  it.each(reasonLabelCases)('rotula $code como texto seguro na lista', (scenario) => {
+    const page = openPage();
+    flushFilterOptions();
+    expectTransactionRequest().flush(pageResponse([movement({ [scenario.field]: scenario.code })]));
+    page.detectChanges();
+
+    const row = (page.nativeElement as HTMLElement).querySelector(
+      '#movement-results-table tbody tr',
+    );
+    expect(row?.textContent).toContain(scenario.label);
+    expect(row?.textContent).not.toContain(scenario.code);
+  });
+
   // Conflito de nome é distinto de rejeição geral; nenhum erro adiciona opção não confirmada ao catálogo.
   it.each([
     { status: 400, statusText: 'Bad Request', expectedMessage: 'A API recusou a criação' },
@@ -1051,6 +1328,14 @@ describe('Página protegida de movimentos', () => {
 
     const rendered = page.nativeElement as HTMLElement;
     const form = rendered.querySelector<HTMLFormElement>('form');
+    const details = rendered.querySelector<HTMLDetailsElement>('[data-movement-details]');
+    const summary = details?.querySelector<HTMLElement>('summary');
+    expect(details?.open).toBe(false);
+    summary?.focus();
+    expect(document.activeElement).toBe(summary);
+    summary?.click();
+    page.detectChanges();
+    expect(details?.open).toBe(true);
     const controls = Array.from(
       rendered.querySelectorAll<
         HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | HTMLButtonElement
@@ -1071,6 +1356,9 @@ describe('Página protegida de movimentos', () => {
     expect(form?.className).toContain('lg:grid-cols-3');
     expect(movementRow?.className).toContain('align-top');
     expect(scrollRegion?.className).toContain('overflow-x-auto');
+    expect(rendered.querySelector('#movement-results-table')?.className).toContain(
+      'min-w-[1040px]',
+    );
     expect(scrollRegion?.getAttribute('aria-describedby')).toBe('movement-table-help');
     expect(title?.className).toContain('break-words');
     expect(noteValue?.textContent).toContain(note);
