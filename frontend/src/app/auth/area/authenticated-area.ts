@@ -37,12 +37,14 @@ export class AuthenticatedAreaPage implements OnInit, OnDestroy {
   });
 
   constructor() {
-    // Aceite ou conflito ativo retoma GET limitado enquanto a área protegida continua montada.
+    // Aceite ou execução ativa inicia GET limitado; estado não confirmado só retoma se esta rota acabou de reabrir.
     effect(() => {
       const state = this.intentCoordinator.state();
+      const trackingStatus = this.syncRunTracker.state().status;
       const intent = [state.manual, state.onEntry].find(
         (attempt) =>
-          (attempt.status === 'accepted' || attempt.status === 'active' || attempt.status === 'tracking') &&
+          (attempt.status === 'accepted' || attempt.status === 'active' || attempt.status === 'tracking' ||
+            (attempt.status === 'unconfirmed' && trackingStatus === 'idle')) &&
           attempt.syncRunId !== null,
       );
       if (intent?.syncRunId !== null && intent?.syncRunId !== undefined) {
@@ -80,6 +82,11 @@ export class AuthenticatedAreaPage implements OnInit, OnDestroy {
   refreshSnapshots(): void {
     this.connectionState.loadCards();
     this.connectionState.loadConnectionState();
+  }
+
+  // Ação da tela relê somente o GET protegido da SyncRun já aceita; não cria nem repete intenção.
+  recheckSyncRun(): void {
+    this.syncRunTracker.recheckSameRun();
   }
 
   // Formata somente timestamps válidos em UTC e mantém ausência explícita em vez de usar o relógio local.
@@ -164,6 +171,26 @@ export class AuthenticatedAreaPage implements OnInit, OnDestroy {
       case 'failed':
         return 'A atualização terminou com falha. O último sucesso confirmado e os dados anteriores foram preservados.';
       case 'unconfirmed':
+        if (tracking.rechecking) {
+          return 'Consultando novamente o estado da mesma execução; esta leitura não inicia nem cancela a importação.';
+        }
+
+        if (tracking.lastObservedState === 'pending') {
+          return 'A execução continua pendente. O limite local encerrou somente o acompanhamento; aguarde e consulte novamente esta mesma execução.';
+        }
+
+        if (tracking.lastObservedState === 'running') {
+          return 'A execução continua em andamento. O limite local não cancela a importação; aguarde e consulte novamente esta mesma execução.';
+        }
+
+        if (tracking.failure === 'timeout') {
+          return 'O acompanhamento local chegou a 60 segundos; isso não é timeout nem cancelamento da importação. Reconsulte a mesma execução mais tarde.';
+        }
+
+        if (tracking.failure !== null) {
+          return 'Não foi possível consultar novamente esta execução. Ela continua sem confirmação; aguarde e tente reler a mesma execução. Os dados anteriores foram preservados.';
+        }
+
         return 'Não foi possível confirmar uma nova atualização. Os dados anteriores foram preservados.';
       default:
         return this.describeIntentState();

@@ -153,8 +153,8 @@ describe('Página da carteira de investimentos', () => {
     expect(root.querySelectorAll('tbody tr')).toHaveLength(0);
   });
 
-  // O formulário nativo envia exatamente as strings digitadas, inclusive a faixa máxima persistível.
-  it('cadastra com validação do formulário e preserva dinheiro como string', () => {
+  // A forma canônica anterior continua válida e o teto numeric(19,2) segue persistível.
+  it('cadastra valores canônicos sem perder precisão textual', () => {
     const fixture = createPage();
     const root = fixture.fixture.nativeElement as HTMLElement;
     const name = root.querySelector<HTMLInputElement>('#investment-name')!;
@@ -191,8 +191,37 @@ describe('Página da carteira de investimentos', () => {
     expect(root.textContent).toContain('Cadastro confirmado pelo servidor.');
   });
 
-  // Campos inválidos são bloqueados pelo padrão nativo antes que a API de criação seja chamada.
-  it('recusa valor com vírgula ou escala variável sem coerção silenciosa', () => {
+  // Notação brasileira é convertida na borda e o maior valor aceito conserva os 17 dígitos e centavos.
+  it('normaliza valor brasileiro no teto e um centavo sem alterar os rascunhos durante a edição', () => {
+    const fixture = createPage();
+    const root = fixture.fixture.nativeElement as HTMLElement;
+    const name = root.querySelector<HTMLInputElement>('#investment-name')!;
+    const appliedAmount = root.querySelector<HTMLInputElement>('#investment-applied-amount')!;
+    const currentAmount = root.querySelector<HTMLInputElement>('#investment-current-amount')!;
+    name.value = 'Reserva máxima';
+    name.dispatchEvent(new Event('input', { bubbles: true }));
+    appliedAmount.value = '99.999.999.999.999.999,99';
+    appliedAmount.dispatchEvent(new Event('input', { bubbles: true }));
+    currentAmount.value = '0,01';
+    currentAmount.dispatchEvent(new Event('input', { bubbles: true }));
+    fixture.fixture.detectChanges();
+
+    expect(fixture.page.draft().appliedAmount).toBe('99.999.999.999.999.999,99');
+    expect(fixture.page.draft().currentAmount).toBe('0,01');
+    expect(appliedAmount.maxLength).toBe(25);
+    root.querySelector<HTMLFormElement>('form')!.requestSubmit();
+
+    expect(fixture.state.createInvestment).toHaveBeenCalledWith({
+      name: 'Reserva máxima',
+      class: 'fixed_income',
+      appliedAmount: MAXIMUM_ITEM_AMOUNT,
+      currentAmount: '0.01',
+    });
+    expect(typeof fixture.state.createInvestment.mock.calls[0][0].appliedAmount).toBe('string');
+  });
+
+  // Agrupamento estrangeiro ou valor acima do limite mantém o rascunho e não inicia POST.
+  it('recusa formato ambíguo e montante acima do teto sem chamar a API', () => {
     const fixture = createPage();
     const root = fixture.fixture.nativeElement as HTMLElement;
     const name = root.querySelector<HTMLInputElement>('#investment-name')!;
@@ -200,15 +229,29 @@ describe('Página da carteira de investimentos', () => {
     const currentAmount = root.querySelector<HTMLInputElement>('#investment-current-amount')!;
     name.value = 'Reserva';
     name.dispatchEvent(new Event('input', { bubbles: true }));
-    appliedAmount.value = '1,25';
+    appliedAmount.value = '1,234.56';
     appliedAmount.dispatchEvent(new Event('input', { bubbles: true }));
     currentAmount.value = '1.00';
     currentAmount.dispatchEvent(new Event('input', { bubbles: true }));
+    fixture.fixture.detectChanges();
 
     root.querySelector<HTMLFormElement>('form')!.requestSubmit();
 
     expect(fixture.state.createInvestment).not.toHaveBeenCalled();
-    expect(fixture.page.draft().appliedAmount).toBe('1,25');
+    expect(fixture.page.draft().appliedAmount).toBe('1,234.56');
+    expect(root.querySelector('#investment-applied-amount-error')?.textContent).toContain(
+      'Use 1234,56 ou 1.234,56',
+    );
+
+    appliedAmount.value = '100000000000000000.00';
+    appliedAmount.dispatchEvent(new Event('input', { bubbles: true }));
+    fixture.fixture.detectChanges();
+    expect(root.querySelector('#investment-applied-amount-error')?.textContent).toContain(
+      'O limite para cada valor',
+    );
+    root.querySelector<HTMLFormElement>('form')!.requestSubmit();
+    expect(fixture.state.createInvestment).not.toHaveBeenCalled();
+    expect(fixture.page.draft().appliedAmount).toBe('100000000000000000.00');
   });
 
   // Edição reusa as strings do snapshot e preserva cada centavo ao enviar PUT.
@@ -225,7 +268,7 @@ describe('Página da carteira de investimentos', () => {
     expect(root.querySelector<HTMLInputElement>('#investment-current-amount')?.value).toBe('0.01');
 
     const currentAmount = root.querySelector<HTMLInputElement>('#investment-current-amount')!;
-    currentAmount.value = '10.10';
+    currentAmount.value = '10,10';
     currentAmount.dispatchEvent(new Event('input', { bubbles: true }));
     fixture.fixture.detectChanges();
     root.querySelector<HTMLFormElement>('form')!.requestSubmit();

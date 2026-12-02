@@ -451,10 +451,11 @@
           </p>
         }
       } @else {
-        <!-- A região focável permite alcançar a rolagem horizontal sem ocultar colunas no mobile. -->
+        <!-- A tabela mantém os campos essenciais na linha e detalhes expansíveis por movimento. -->
         <p id="movement-table-help" class="mb-3 text-sm leading-6 text-finora-muted">
-          Cada linha representa um movimento e seu valor individual. Em telas estreitas, percorra a
-          tabela horizontalmente; filtros e ações permanecem disponíveis na ordem de leitura.
+          Cada linha resume um movimento e seu valor individual. Expanda os detalhes para consultar
+          metadados e organizar o registro; em telas estreitas, a tabela pode ser percorrida
+          horizontalmente.
         </p>
         <div
           id="movement-results-scroll"
@@ -466,274 +467,344 @@
         >
           <table
             id="movement-results-table"
-            class="w-full min-w-[1500px] border-collapse text-left text-sm"
+            class="w-full min-w-[1040px] border-collapse text-left text-sm"
           >
             <caption class="sr-only">
-              Movimentos individuais, com datas, valores, classificação e opções de organização
+              Movimentos individuais com dados essenciais e detalhes expansíveis para organização
             </caption>
             <thead class="bg-finora-bg text-finora-muted">
               <tr>
-                <th scope="col" class="min-w-64 px-4 py-3 font-semibold">Movimento e datas</th>
-                <th scope="col" class="min-w-40 px-4 py-3 font-semibold">Cartão</th>
+                <th scope="col" class="min-w-64 px-4 py-3 font-semibold">Movimento e data</th>
                 <th scope="col" class="min-w-36 px-4 py-3 text-right font-semibold">
                   Valor individual
                 </th>
                 <th scope="col" class="min-w-44 px-4 py-3 font-semibold">Natureza e situação</th>
-                <th scope="col" class="min-w-44 px-4 py-3 font-semibold">
-                  Parcelamento informado pela origem (Pluggy)
-                </th>
-                <th scope="col" class="min-w-60 px-4 py-3 font-semibold">Categoria</th>
-                <th scope="col" class="min-w-64 px-4 py-3 font-semibold">Observação</th>
-                <th scope="col" class="min-w-72 px-4 py-3 font-semibold">Recorrência</th>
+                <th scope="col" class="min-w-44 px-4 py-3 font-semibold">Categoria confirmada</th>
+                <th scope="col" class="min-w-64 px-4 py-3 font-semibold">Detalhes e ações</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-finora-line">
               @for (movement of snapshot.response.items; track movement.id) {
                 <tr class="align-top">
-                  <!-- Datas de origem e técnicas permanecem explícitas, sem substituir uma pela outra. -->
+                  <!-- A linha fechada prioriza descrição, data, valor e classificações individuais. -->
                   <th scope="row" class="max-w-80 break-words px-4 py-4 text-left font-normal">
                     <span class="block text-base font-semibold">{{ movement.description }}</span>
-                    <dl class="mt-3 space-y-2 text-sm">
-                      <div>
-                        <dt class="text-finora-muted">Data original informada</dt>
-                        <dd class="mt-1">{{ movement.originalDate }}</dd>
-                      </div>
-                      <div>
-                        <dt class="text-finora-muted">Dia técnico usado nos filtros</dt>
-                        <dd class="mt-1">{{ movement.transactionDate ?? 'Não informado' }}</dd>
-                      </div>
-                      @if (movement.dateReason !== null) {
-                        <div>
-                          <dt class="text-finora-muted">Motivo da data técnica</dt>
-                          <dd class="mt-1">{{ reasonLabel(movement.dateReason) }}</dd>
-                        </div>
-                      }
-                    </dl>
+                    <p class="mt-2 text-sm font-medium tabular-nums">
+                      <span class="sr-only">Data identificada: </span>
+                      {{ movement.transactionDate ?? movement.originalDate }}
+                    </p>
+                    <p class="mt-1 text-xs leading-5 text-finora-muted">
+                      {{
+                        movement.transactionDate === null
+                          ? 'Data original informada'
+                          : 'Dia técnico usado nos filtros'
+                      }}
+                    </p>
                   </th>
-                  <td class="break-words px-4 py-4">{{ movementCardLabel(movement.cardId) }}</td>
                   <!-- A célula contém somente o valor retornado para este movimento, sem totalização. -->
                   <td class="whitespace-nowrap px-4 py-4 text-right font-semibold tabular-nums">
                     {{ amountLabel(movement) }}
                   </td>
                   <td class="px-4 py-4">
-                    <dl class="space-y-3">
+                    <dl class="space-y-2">
                       <div>
-                        <dt class="text-sm text-finora-muted">Natureza</dt>
-                        <dd class="mt-1">{{ natureLabel(movement.nature) }}</dd>
+                        <dt class="sr-only">Natureza</dt>
+                        <dd>{{ natureLabel(movement.nature) }}</dd>
                       </div>
-                      @if (movement.natureReason !== null) {
-                        <div>
-                          <dt class="text-sm text-finora-muted">Motivo da natureza</dt>
-                          <dd class="mt-1">{{ reasonLabel(movement.natureReason) }}</dd>
-                        </div>
-                      }
                       <div>
-                        <dt class="text-sm text-finora-muted">Situação</dt>
-                        <dd class="mt-1">{{ situationLabel(movement.situation) }}</dd>
+                        <dt class="sr-only">Situação</dt>
+                        <dd class="text-sm text-finora-muted">
+                          {{ situationLabel(movement.situation) }}
+                        </dd>
                       </div>
-                      @if (movement.situationReason !== null) {
-                        <div>
-                          <dt class="text-sm text-finora-muted">Motivo da situação</dt>
-                          <dd class="mt-1">{{ reasonLabel(movement.situationReason) }}</dd>
-                        </div>
-                      }
                     </dl>
                   </td>
                   <td class="px-4 py-4">
-                    <p>{{ installmentLabel(movement) }}</p>
-                    <p class="mt-2 text-sm leading-5 text-finora-muted">
-                      Esses metadados da origem não confirmam recorrência.
-                    </p>
+                    <p class="text-xs text-finora-muted">Categoria confirmada</p>
+                    <p class="break-words font-medium">{{ movementCategoryLabel(movement) }}</p>
                   </td>
-                  <!-- O seletor preserva a confirmação atual e só oferece categorias recebidas do catálogo. -->
                   <td class="px-4 py-4">
-                    <p class="text-sm text-finora-muted">Categoria confirmada</p>
-                    <p class="mt-1 break-words">{{ movementCategoryLabel(movement) }}</p>
-                    <label
-                      for="movement-category-editor-{{ movement.id }}"
-                      class="mt-3 block text-sm font-semibold"
+                    <!-- O disclosure nativo mantém foco e expansão ligados ao mesmo movimento. -->
+                    <details
+                      data-movement-details
+                      class="rounded-finora-control border border-finora-line bg-white p-3 open:bg-finora-bg"
                     >
-                      Alterar categoria
-                    </label>
-                    <select
-                      id="movement-category-editor-{{ movement.id }}"
-                      data-category-editor
-                      [value]="movementCategorySelection(movement)"
-                      [disabled]="
-                        categoriesStatus() !== 'loaded' || isMovementCategoryLocked(movement.id)
-                      "
-                      (change)="updateMovementCategory(movement, $event)"
-                      class="mt-1 min-h-11 w-full rounded-finora-control border border-finora-line bg-white px-3 py-2 outline-finora-brand focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                      <option value="" disabled>Selecione uma categoria</option>
-                      @for (category of categoryOptions(); track category.id ?? 'unassigned') {
-                        <option [value]="categorySelectionValue(category)">
-                          {{ category.name }}
-                        </option>
-                      }
-                    </select>
-                    @if (movementCategoryMessage(movement.id); as categoryMessage) {
-                      <p
-                        class="mt-2 text-sm leading-6"
-                        [attr.role]="movementCategoryHasError(movement.id) ? 'alert' : 'status'"
-                        aria-live="polite"
+                      <summary
+                        class="min-h-11 cursor-pointer rounded px-2 py-3 text-sm font-semibold outline-finora-brand focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2"
                       >
-                        {{ categoryMessage }}
-                      </p>
-                    }
-                    <button
-                      id="save-movement-category-{{ movement.id }}"
-                      type="button"
-                      [disabled]="!canSaveMovementCategory(movement)"
-                      (click)="saveMovementCategory(movement)"
-                      class="mt-2 min-h-11 rounded-finora-control border border-finora-line bg-white px-4 py-2 text-sm font-semibold outline-finora-brand focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      Salvar categoria
-                    </button>
-                  </td>
-                  <!-- Observação persistida e rascunho continuam distintos até a confirmação da API. -->
-                  <td class="px-4 py-4">
-                    <dl>
-                      <dt class="text-sm text-finora-muted">Observação salva</dt>
-                      <dd class="mt-1 break-words whitespace-pre-wrap">
-                        {{ movementNoteLabel(movement) || 'Sem observação' }}
-                      </dd>
-                    </dl>
-                    <label
-                      for="movement-note-editor-{{ movement.id }}"
-                      class="mt-3 block text-sm font-semibold"
-                    >
-                      Editar observação
-                    </label>
-                    <textarea
-                      id="movement-note-editor-{{ movement.id }}"
-                      name="note-{{ movement.id }}"
-                      rows="3"
-                      maxlength="500"
-                      [value]="movementNoteValue(movement)"
-                      [disabled]="isMovementNoteLocked(movement.id)"
-                      [attr.aria-describedby]="'movement-note-help-' + movement.id"
-                      (input)="updateMovementNote(movement, $event)"
-                      class="mt-1 min-h-20 w-full rounded-finora-control border border-finora-line bg-white px-3 py-2 outline-finora-brand focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 disabled:opacity-60"
-                    ></textarea>
-                    <p
-                      id="movement-note-help-{{ movement.id }}"
-                      class="mt-1 text-xs leading-5 text-finora-muted"
-                    >
-                      Texto simples, até 500 caracteres. Deixe vazio para limpar a observação.
-                    </p>
-                    @if (movementNoteMessage(movement.id); as noteMessage) {
-                      <p
-                        class="mt-2 text-sm leading-6"
-                        [attr.role]="movementNoteHasError(movement.id) ? 'alert' : 'status'"
-                        aria-live="polite"
-                      >
-                        {{ noteMessage }}
-                      </p>
-                    }
-                    <button
-                      id="save-movement-note-{{ movement.id }}"
-                      type="button"
-                      [disabled]="!canSaveMovementNote(movement)"
-                      (click)="saveMovementNote(movement)"
-                      class="mt-2 min-h-11 rounded-finora-control border border-finora-line bg-white px-4 py-2 text-sm font-semibold outline-finora-brand focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      Salvar observação
-                    </button>
-                  </td>
-                  <!-- Sugestões e decisões permanecem associadas ao primeiro movimento visível. -->
-                  <td class="px-4 py-4">
-                    @for (
-                      review of recurrenceCandidatesForMovement(movement.id);
-                      track review.candidate.candidateId
-                    ) {
-                      <section
-                        class="rounded-finora-control border border-finora-line bg-finora-bg p-3 [&+section]:mt-3"
-                        [attr.aria-labelledby]="
-                          'recurrence-candidate-title-' + review.candidate.candidateId
-                        "
-                      >
-                        <h3
-                          id="recurrence-candidate-title-{{ review.candidate.candidateId }}"
-                          class="font-semibold"
-                        >
-                          {{ recurrenceCandidateHeading(review) }}
-                        </h3>
-                        <p class="mt-2 text-sm leading-5 text-finora-muted">
-                          Política {{ review.candidate.policyVersion }}; candidato ligado a três
-                          movimentos observados. A sugestão não confirma uma assinatura ou parcela.
-                        </p>
-                        @if (review.candidate.decision !== null) {
-                          <p class="mt-2 text-sm leading-5">
-                            Decisão do titular:
-                            <strong>{{
-                              recurrenceDecisionLabel(review.candidate.decision)
-                            }}</strong>
+                        Detalhes, metadados e ações
+                      </summary>
+                      <div class="mt-4 space-y-5 border-t border-finora-line pt-4">
+                        <!-- As três datas e seus motivos permanecem distintas dentro do movimento. -->
+                        <section aria-label="Datas e motivos do movimento">
+                          <h3 class="font-semibold">Datas e motivos</h3>
+                          <dl class="mt-2 space-y-2 text-sm">
+                            <div>
+                              <dt class="text-finora-muted">Data original informada</dt>
+                              <dd class="mt-1 break-words">{{ movement.originalDate }}</dd>
+                            </div>
+                            <div>
+                              <dt class="text-finora-muted">Dia técnico usado nos filtros</dt>
+                              <dd class="mt-1">
+                                {{ movement.transactionDate ?? 'Não informado' }}
+                              </dd>
+                            </div>
+                            @if (movement.dateReason !== null) {
+                              <div>
+                                <dt class="text-finora-muted">Motivo da data técnica</dt>
+                                <dd class="mt-1">{{ reasonLabel(movement.dateReason) }}</dd>
+                              </div>
+                            }
+                            @if (movement.natureReason !== null) {
+                              <div>
+                                <dt class="text-finora-muted">Motivo da natureza</dt>
+                                <dd class="mt-1">{{ reasonLabel(movement.natureReason) }}</dd>
+                              </div>
+                            }
+                            @if (movement.situationReason !== null) {
+                              <div>
+                                <dt class="text-finora-muted">Motivo da situação</dt>
+                                <dd class="mt-1">{{ reasonLabel(movement.situationReason) }}</dd>
+                              </div>
+                            }
+                          </dl>
+                        </section>
+
+                        <!-- Cartão e parcelamento são metadados; não confirmam natureza recorrente. -->
+                        <section aria-label="Cartão e parcelamento">
+                          <h3 class="font-semibold">Cartão e parcelamento</h3>
+                          <dl class="mt-2 space-y-2 text-sm">
+                            <div>
+                              <dt class="text-finora-muted">Cartão</dt>
+                              <dd class="mt-1 break-words">
+                                {{ movementCardLabel(movement.cardId) }}
+                              </dd>
+                            </div>
+                            <div>
+                              <dt class="text-finora-muted">
+                                Parcelamento informado pela origem (Pluggy)
+                              </dt>
+                              <dd class="mt-1">{{ installmentLabel(movement) }}</dd>
+                            </div>
+                          </dl>
+                          <p class="mt-2 text-sm leading-5 text-finora-muted">
+                            Esses metadados da origem não confirmam recorrência.
                           </p>
-                        } @else {
-                          <p class="mt-2 text-sm leading-5">Ainda sem decisão do titular.</p>
-                        }
-                        <label
-                          for="recurrence-decision-{{ review.candidate.candidateId }}"
-                          class="mt-3 block text-sm font-semibold"
-                        >
-                          Sua interpretação do padrão
-                        </label>
-                        <select
-                          id="recurrence-decision-{{ review.candidate.candidateId }}"
-                          [value]="review.selectedDecision"
-                          [disabled]="review.decisionStatus === 'saving'"
-                          [attr.aria-describedby]="
-                            'recurrence-decision-help-' + review.candidate.candidateId
-                          "
-                          (change)="updateRecurrenceDecision(review.candidate.candidateId, $event)"
-                          class="mt-1 min-h-11 w-full rounded-finora-control border border-finora-line bg-white px-3 py-2 outline-finora-brand focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-60"
-                        >
-                          <option value="">Selecione uma interpretação</option>
-                          <option value="Subscription">Assinatura</option>
-                          <option value="Installment">Parcelamento</option>
-                          <option value="IndependentPurchases">Compras independentes</option>
-                          <option value="Rejected">Rejeitar padrão</option>
-                        </select>
-                        <p
-                          id="recurrence-decision-help-{{ review.candidate.candidateId }}"
-                          class="mt-1 text-xs leading-5 text-finora-muted"
-                        >
-                          A escolha é corrigível e não altera natureza, situação ou dados da
-                          transação.
-                        </p>
-                        @if (review.decisionMessage; as decisionMessage) {
-                          <p
-                            class="mt-2 text-sm leading-5"
-                            [attr.role]="review.decisionStatus === 'error' ? 'alert' : 'status'"
-                            aria-live="polite"
+                        </section>
+
+                        <!-- Categoria confirmada e anotação ficam separadas de seus rascunhos editáveis. -->
+                        <section aria-label="Organização pessoal do movimento">
+                          <h3 class="font-semibold">Categoria e observação</h3>
+                          <label
+                            for="movement-category-editor-{{ movement.id }}"
+                            class="mt-3 block text-sm font-semibold"
                           >
-                            {{ decisionMessage }}
+                            Alterar categoria
+                          </label>
+                          <select
+                            id="movement-category-editor-{{ movement.id }}"
+                            data-category-editor
+                            [value]="movementCategorySelection(movement)"
+                            [disabled]="
+                              categoriesStatus() !== 'loaded' ||
+                              isMovementCategoryLocked(movement.id)
+                            "
+                            (change)="updateMovementCategory(movement, $event)"
+                            class="mt-1 min-h-11 w-full rounded-finora-control border border-finora-line bg-white px-3 py-2 outline-finora-brand focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-60"
+                          >
+                            <option
+                              value=""
+                              disabled
+                              [selected]="!hasMovementCategorySelection(movement)"
+                            >
+                              {{ movementCategoryPlaceholder(movement) }}
+                            </option>
+                            @for (
+                              category of categoryOptions();
+                              track category.id ?? 'unassigned'
+                            ) {
+                              <option
+                                [value]="categorySelectionValue(category)"
+                                [selected]="isMovementCategoryOptionSelected(movement, category)"
+                              >
+                                {{ category.name }}
+                              </option>
+                            }
+                          </select>
+                          @if (movementCategoryMessage(movement.id); as categoryMessage) {
+                            <p
+                              class="mt-2 text-sm leading-6"
+                              [attr.role]="
+                                movementCategoryHasError(movement.id) ? 'alert' : 'status'
+                              "
+                              aria-live="polite"
+                            >
+                              {{ categoryMessage }}
+                            </p>
+                          }
+                          <button
+                            id="save-movement-category-{{ movement.id }}"
+                            type="button"
+                            [disabled]="!canSaveMovementCategory(movement)"
+                            (click)="saveMovementCategory(movement)"
+                            class="mt-2 min-h-11 rounded-finora-control border border-finora-line bg-white px-4 py-2 text-sm font-semibold outline-finora-brand focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            Salvar categoria
+                          </button>
+
+                          <dl class="mt-4">
+                            <dt class="text-sm text-finora-muted">Observação salva</dt>
+                            <dd class="mt-1 break-words whitespace-pre-wrap">
+                              {{ movementNoteLabel(movement) || 'Sem observação' }}
+                            </dd>
+                          </dl>
+                          <label
+                            for="movement-note-editor-{{ movement.id }}"
+                            class="mt-3 block text-sm font-semibold"
+                          >
+                            Editar observação
+                          </label>
+                          <textarea
+                            id="movement-note-editor-{{ movement.id }}"
+                            name="note-{{ movement.id }}"
+                            rows="3"
+                            maxlength="500"
+                            [value]="movementNoteValue(movement)"
+                            [disabled]="isMovementNoteLocked(movement.id)"
+                            [attr.aria-describedby]="'movement-note-help-' + movement.id"
+                            (input)="updateMovementNote(movement, $event)"
+                            class="mt-1 min-h-20 w-full rounded-finora-control border border-finora-line bg-white px-3 py-2 outline-finora-brand focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 disabled:opacity-60"
+                          ></textarea>
+                          <p
+                            id="movement-note-help-{{ movement.id }}"
+                            class="mt-1 text-xs leading-5 text-finora-muted"
+                          >
+                            Texto simples, até 500 caracteres. Deixe vazio para limpar a observação.
                           </p>
-                        }
-                        <button
-                          type="button"
-                          [attr.aria-describedby]="
-                            'recurrence-candidate-title-' + review.candidate.candidateId
-                          "
-                          [disabled]="!canSaveRecurrenceDecision(review)"
-                          (click)="saveRecurrenceDecision(review.candidate.candidateId)"
-                          class="mt-2 min-h-11 rounded-finora-control border border-finora-line bg-white px-4 py-2 text-sm font-semibold outline-finora-brand focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
-                        >
-                          {{
-                            review.decisionStatus === 'saving'
-                              ? 'Salvando…'
-                              : recurrenceDecisionButtonLabel(review)
-                          }}
-                        </button>
-                      </section>
-                    }
-                    @if (
-                      recurrence().candidatesStatus === 'loaded' &&
-                      recurrenceCandidatesForMovement(movement.id).length === 0
-                    ) {
-                      <span class="text-sm text-finora-muted">Nenhuma sugestão associada.</span>
-                    }
+                          @if (movementNoteMessage(movement.id); as noteMessage) {
+                            <p
+                              class="mt-2 text-sm leading-6"
+                              [attr.role]="movementNoteHasError(movement.id) ? 'alert' : 'status'"
+                              aria-live="polite"
+                            >
+                              {{ noteMessage }}
+                            </p>
+                          }
+                          <button
+                            id="save-movement-note-{{ movement.id }}"
+                            type="button"
+                            [disabled]="!canSaveMovementNote(movement)"
+                            (click)="saveMovementNote(movement)"
+                            class="mt-2 min-h-11 rounded-finora-control border border-finora-line bg-white px-4 py-2 text-sm font-semibold outline-finora-brand focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            Salvar observação
+                          </button>
+                        </section>
+
+                        <!-- Sugestões e decisões ficam no mesmo disclosure e identificador do movimento. -->
+                        <section aria-label="Revisão de recorrência">
+                          <h3 class="font-semibold">Revisão de recorrência</h3>
+                          @for (
+                            review of recurrenceCandidatesForMovement(movement.id);
+                            track review.candidate.candidateId
+                          ) {
+                            <section
+                              class="mt-3 rounded-finora-control border border-finora-line bg-white p-3"
+                              [attr.aria-labelledby]="
+                                'recurrence-candidate-title-' + review.candidate.candidateId
+                              "
+                            >
+                              <h4
+                                id="recurrence-candidate-title-{{ review.candidate.candidateId }}"
+                                class="font-semibold"
+                              >
+                                {{ recurrenceCandidateHeading(review) }}
+                              </h4>
+                              <p class="mt-2 text-sm leading-5 text-finora-muted">
+                                Política {{ review.candidate.policyVersion }}; candidato ligado a
+                                três movimentos observados. A sugestão não confirma uma assinatura
+                                ou parcela.
+                              </p>
+                              @if (review.candidate.decision !== null) {
+                                <p class="mt-2 text-sm leading-5">
+                                  Decisão do titular:
+                                  <strong>{{
+                                    recurrenceDecisionLabel(review.candidate.decision)
+                                  }}</strong>
+                                </p>
+                              } @else {
+                                <p class="mt-2 text-sm leading-5">Ainda sem decisão do titular.</p>
+                              }
+                              <label
+                                for="recurrence-decision-{{ review.candidate.candidateId }}"
+                                class="mt-3 block text-sm font-semibold"
+                              >
+                                Sua interpretação do padrão
+                              </label>
+                              <select
+                                id="recurrence-decision-{{ review.candidate.candidateId }}"
+                                [value]="review.selectedDecision"
+                                [disabled]="review.decisionStatus === 'saving'"
+                                [attr.aria-describedby]="
+                                  'recurrence-decision-help-' + review.candidate.candidateId
+                                "
+                                (change)="
+                                  updateRecurrenceDecision(review.candidate.candidateId, $event)
+                                "
+                                class="mt-1 min-h-11 w-full rounded-finora-control border border-finora-line bg-white px-3 py-2 outline-finora-brand focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-60"
+                              >
+                                <option value="">Selecione uma interpretação</option>
+                                <option value="Subscription">Assinatura</option>
+                                <option value="Installment">Parcelamento</option>
+                                <option value="IndependentPurchases">Compras independentes</option>
+                                <option value="Rejected">Rejeitar padrão</option>
+                              </select>
+                              <p
+                                id="recurrence-decision-help-{{ review.candidate.candidateId }}"
+                                class="mt-1 text-xs leading-5 text-finora-muted"
+                              >
+                                A escolha é corrigível e não altera natureza, situação ou dados da
+                                transação.
+                              </p>
+                              @if (review.decisionMessage; as decisionMessage) {
+                                <p
+                                  class="mt-2 text-sm leading-5"
+                                  [attr.role]="
+                                    review.decisionStatus === 'error' ? 'alert' : 'status'
+                                  "
+                                  aria-live="polite"
+                                >
+                                  {{ decisionMessage }}
+                                </p>
+                              }
+                              <button
+                                type="button"
+                                [attr.aria-describedby]="
+                                  'recurrence-candidate-title-' + review.candidate.candidateId
+                                "
+                                [disabled]="!canSaveRecurrenceDecision(review)"
+                                (click)="saveRecurrenceDecision(review.candidate.candidateId)"
+                                class="mt-2 min-h-11 rounded-finora-control border border-finora-line bg-white px-4 py-2 text-sm font-semibold outline-finora-brand focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+                              >
+                                {{
+                                  review.decisionStatus === 'saving'
+                                    ? 'Salvando…'
+                                    : recurrenceDecisionButtonLabel(review)
+                                }}
+                              </button>
+                            </section>
+                          }
+                          @if (
+                            recurrence().candidatesStatus === 'loaded' &&
+                            recurrenceCandidatesForMovement(movement.id).length === 0
+                          ) {
+                            <p class="mt-2 text-sm text-finora-muted">
+                              Nenhuma sugestão associada.
+                            </p>
+                          }
+                        </section>
+                      </div>
+                    </details>
                   </td>
                 </tr>
               }

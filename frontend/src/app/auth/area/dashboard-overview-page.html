@@ -4,16 +4,16 @@
 >
   <!-- O cabeçalho resume a finalidade da página sem sugerir indicadores financeiros derivados. -->
   <header
-    class="rounded-finora-panel border border-finora-line bg-finora-surface px-6 py-8 sm:px-10 sm:py-10"
+    class="rounded-finora-panel border border-finora-line bg-finora-surface px-5 py-6 sm:px-7 sm:py-7"
   >
     <p class="mb-3 text-sm font-semibold text-finora-brand">Visão dos movimentos</p>
     <h1
       id="dashboard-overview-title"
-      class="font-finora-display text-3xl font-bold tracking-tight sm:text-4xl"
+      class="font-finora-display text-2xl font-bold tracking-tight sm:text-3xl"
     >
       Visão descritiva
     </h1>
-    <p class="mt-4 max-w-3xl text-base leading-7 text-finora-muted">
+    <p class="mt-2 max-w-3xl text-sm leading-6 text-finora-muted sm:text-base sm:leading-7">
       Veja as contagens dos movimentos encontrados pelos filtros e a cobertura informada. Os valores
       individuais ficam na lista.
     </p>
@@ -24,148 +24,150 @@
 
   <!-- A ordem do DOM mantém contagem e distribuições antes do apoio operacional em qualquer tela. -->
   <div class="dashboard-overview-grid">
-    <div class="dashboard-overview-primary">
-      <!-- O resumo representa todos os registros persistidos filtrados, não apenas uma página. -->
-      <section
-        aria-labelledby="dashboard-overview-summary-title"
-        class="rounded-finora-panel border border-finora-line bg-finora-surface p-5 sm:p-7"
+    <!-- O destaque numérico resume todos os registros persistidos filtrados, não só uma página. -->
+    <section
+      aria-labelledby="dashboard-overview-summary-title"
+      class="min-w-0 rounded-finora-panel border border-finora-line bg-finora-surface p-4 sm:p-5"
+    >
+      <h2
+        id="dashboard-overview-summary-title"
+        class="font-finora-display text-xl font-bold tracking-tight"
       >
-        <h2
-          id="dashboard-overview-summary-title"
-          class="font-finora-display text-2xl font-bold tracking-tight"
-        >
-          Movimentos do conjunto filtrado
-        </h2>
-        <p class="mt-2 text-sm font-semibold text-finora-muted">
-          Base: movimentos persistidos que atendem aos filtros aplicados.
+        Movimentos do conjunto filtrado
+      </h2>
+      <p class="mt-1 text-sm font-semibold text-finora-muted">
+        Base: movimentos persistidos que atendem aos filtros aplicados.
+      </p>
+      @if (state().status === 'loading') {
+        <p class="mt-3 text-sm text-finora-muted" role="status" aria-live="polite">
+          Carregando resumo dos movimentos…
         </p>
-        <!-- As telas consultam separadamente; mudanças entre leituras podem alterar a contagem. -->
-        <p class="mt-2 text-sm leading-6 text-finora-muted">
+      }
+      @if (state().snapshot; as snapshot) {
+        <p class="mt-3 text-3xl font-semibold" aria-live="polite">
+          {{ snapshot.summary.filteredCount }}
+          {{ snapshot.summary.filteredCount === 1 ? 'movimento' : 'movimentos' }} no conjunto
+          filtrado
+        </p>
+        <!-- A ressalva técnica fica próxima da contagem, sem competir com o indicador principal. -->
+        <p class="mt-1 text-xs leading-5 text-finora-muted sm:text-sm sm:leading-6">
           Lista e resumo são consultas separadas; mudanças entre elas podem alterar a contagem.
         </p>
-        @if (state().status === 'loading') {
-          <p class="mt-4 text-sm text-finora-muted" role="status" aria-live="polite">
-            Carregando resumo dos movimentos…
+        @if (snapshot.summary.filteredCount === 0) {
+          <p class="mt-2 text-sm leading-6 text-finora-muted" role="status">
+            Não há movimentos persistidos para estes filtros; isso não confirma ausência na origem
+            nem gasto zero.
           </p>
         }
-        @if (state().snapshot; as snapshot) {
-          <p class="mt-4 text-3xl font-semibold" aria-live="polite">
-            {{ snapshot.summary.filteredCount }}
-            {{ snapshot.summary.filteredCount === 1 ? 'movimento' : 'movimentos' }} no conjunto
-            filtrado
+        @if (state().snapshotIsPrevious) {
+          <p class="mt-2 text-sm leading-6 text-finora-muted" role="status">
+            O número exibido é da resposta anterior da mesma sessão e dos mesmos filtros.
           </p>
-          @if (snapshot.summary.filteredCount === 0) {
-            <p class="mt-3 text-sm leading-6 text-finora-muted" role="status">
-              Não há movimentos persistidos para estes filtros; isso não confirma ausência na origem
-              nem gasto zero.
-            </p>
-          }
-          @if (state().snapshotIsPrevious) {
-            <p class="mt-3 text-sm leading-6 text-finora-muted" role="status">
-              O número exibido é da resposta anterior da mesma sessão e dos mesmos filtros.
-            </p>
-          }
         }
-        @if (state().status === 'error') {
-          <!-- A falha continua visível mesmo quando há snapshot anterior ainda autorizado. -->
-          <div class="mt-4 space-y-3">
-            <p class="text-sm leading-6 text-amber-900" role="alert">
-              {{ readFailureMessage(state().failure) }}
-            </p>
-            <button
-              class="inline-flex min-h-11 w-full items-center justify-center rounded-finora-control border border-finora-line bg-finora-surface px-4 py-2 text-sm font-semibold outline-finora-brand focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 sm:w-auto"
-              type="button"
-              (click)="retry()"
-            >
-              Tentar carregar novamente
-            </button>
-          </div>
-        }
-      </section>
-
-      @if (state().snapshot; as snapshot) {
-        <!-- Natureza e situação permanecem separadas, com valores desconhecidos identificados. -->
-        <section
-          aria-labelledby="dashboard-overview-distributions-title"
-          class="space-y-4 rounded-finora-panel border border-finora-line bg-finora-surface p-5 sm:p-7"
-        >
-          <div>
-            <h2
-              id="dashboard-overview-distributions-title"
-              class="font-finora-display text-2xl font-bold tracking-tight"
-            >
-              Natureza e situação
-            </h2>
-            <p class="mt-2 text-sm leading-6 text-finora-muted">
-              São dimensões independentes; uma situação efetivada não confirma uma compra.
-            </p>
-          </div>
-
-          <div class="dashboard-overview-distributions-grid">
-            <section
-              aria-labelledby="dashboard-overview-nature-title"
-              class="min-w-0 rounded-lg border border-finora-line p-4"
-            >
-              <h3 id="dashboard-overview-nature-title" class="text-lg font-semibold">
-                Natureza do movimento
-              </h3>
-              <dl class="mt-3 grid grid-cols-2 gap-x-4 gap-y-3">
-                @for (bucket of snapshot.summary.countsByNature; track bucket.nature) {
-                  <div class="min-w-0">
-                    <dt class="text-sm text-finora-muted">{{ natureLabel(bucket.nature) }}</dt>
-                    <dd class="text-lg font-semibold">{{ bucket.count }}</dd>
-                  </div>
-                }
-              </dl>
-            </section>
-
-            <section
-              aria-labelledby="dashboard-overview-situation-title"
-              class="min-w-0 rounded-lg border border-finora-line p-4"
-            >
-              <h3 id="dashboard-overview-situation-title" class="text-lg font-semibold">
-                Situação do movimento
-              </h3>
-              <dl class="mt-3 grid grid-cols-2 gap-x-4 gap-y-3">
-                @for (bucket of snapshot.summary.countsBySituation; track bucket.situation) {
-                  <div class="min-w-0">
-                    <dt class="text-sm text-finora-muted">{{ situationLabel(bucket.situation) }}</dt>
-                    <dd class="text-lg font-semibold">{{ bucket.count }}</dd>
-                  </div>
-                }
-              </dl>
-            </section>
-          </div>
-
-          <p class="text-sm leading-6 text-finora-muted">
-            Data usada: {{ snapshot.summary.dateBasis }}. Não representa competência nem ciclo de
-            fatura.
-          </p>
-        </section>
       }
-    </div>
+      @if (state().status === 'error') {
+        <!-- A falha continua visível mesmo quando há snapshot anterior ainda autorizado. -->
+        <div class="mt-3 space-y-3">
+          <p class="text-sm leading-6 text-amber-900" role="alert">
+            {{ readFailureMessage(state().failure) }}
+          </p>
+          <button
+            class="inline-flex min-h-11 w-full items-center justify-center rounded-finora-control border border-finora-line bg-finora-surface px-4 py-2 text-sm font-semibold outline-finora-brand focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 sm:w-auto"
+            type="button"
+            (click)="retry()"
+          >
+            Tentar carregar novamente
+          </button>
+        </div>
+      }
+    </section>
 
     @if (state().snapshot; as snapshot) {
-      <!-- Sucesso, janela confirmada e execução recente continuam fatos operacionais distintos. -->
+      <!-- Natureza e situação têm cartões compactos próprios e mantêm Unknown explícito. -->
+      <section
+        aria-labelledby="dashboard-overview-distributions-title"
+        class="min-w-0 space-y-3 rounded-finora-panel border border-finora-line bg-finora-surface p-4 sm:p-5"
+      >
+        <div>
+          <h2
+            id="dashboard-overview-distributions-title"
+            class="font-finora-display text-xl font-bold tracking-tight"
+          >
+            Natureza e situação
+          </h2>
+          <p class="mt-1 text-sm leading-5 text-finora-muted">
+            Contagens do conjunto filtrado; as dimensões são independentes.
+          </p>
+        </div>
+
+        <div class="dashboard-overview-distributions-grid">
+          <section
+            aria-labelledby="dashboard-overview-nature-title"
+            class="min-w-0 rounded-lg border border-finora-line p-3"
+          >
+            <h3 id="dashboard-overview-nature-title" class="text-base font-semibold">
+              Natureza do movimento
+            </h3>
+            <dl class="dashboard-overview-counts mt-2">
+              @for (bucket of snapshot.summary.countsByNature; track bucket.nature) {
+                <div class="min-w-0 rounded-md bg-finora-bg px-3 py-2">
+                  <dt class="text-xs leading-5 text-finora-muted sm:text-sm">
+                    {{ natureLabel(bucket.nature) }}
+                  </dt>
+                  <dd class="text-base font-semibold">{{ bucket.count }}</dd>
+                </div>
+              }
+            </dl>
+          </section>
+
+          <section
+            aria-labelledby="dashboard-overview-situation-title"
+            class="min-w-0 rounded-lg border border-finora-line p-3"
+          >
+            <h3 id="dashboard-overview-situation-title" class="text-base font-semibold">
+              Situação do movimento
+            </h3>
+            <dl class="dashboard-overview-counts mt-2">
+              @for (bucket of snapshot.summary.countsBySituation; track bucket.situation) {
+                <div class="min-w-0 rounded-md bg-finora-bg px-3 py-2">
+                  <dt class="text-xs leading-5 text-finora-muted sm:text-sm">
+                    {{ situationLabel(bucket.situation) }}
+                  </dt>
+                  <dd class="text-base font-semibold">{{ bucket.count }}</dd>
+                </div>
+              }
+            </dl>
+          </section>
+        </div>
+
+        <!-- A regra de data permanece disponível como detalhe técnico, subordinada às contagens. -->
+        <p class="text-xs leading-5 text-finora-muted sm:text-sm sm:leading-6">
+          Data usada: {{ snapshot.summary.dateBasis }}. Não representa competência nem ciclo de
+          fatura.
+        </p>
+      </section>
+    }
+
+    @if (state().snapshot; as snapshot) {
+      <!-- Sucesso, janela confirmada e execução recente são fatos operacionais distintos. -->
       <section
         aria-labelledby="dashboard-overview-coverage-title"
-        class="dashboard-overview-coverage space-y-4 rounded-finora-panel border border-finora-line bg-finora-surface p-5 sm:p-7"
+        class="dashboard-overview-coverage min-w-0 space-y-3 rounded-finora-panel border border-finora-line bg-finora-surface p-4 sm:p-5"
       >
         <div>
           <h2
             id="dashboard-overview-coverage-title"
-            class="font-finora-display text-2xl font-bold tracking-tight"
+            class="font-finora-display text-xl font-bold tracking-tight"
           >
             Cobertura da consulta
           </h2>
-          <p class="mt-2 text-sm leading-6 text-finora-muted">
-            A cobertura considera somente a janela solicitada; não comprova todo o histórico da
-            origem.
+          <p class="mt-1 text-sm leading-5 text-finora-muted">
+            A cobertura declarada vale somente para a janela solicitada.
           </p>
         </div>
 
         <dl class="dashboard-overview-coverage-grid">
-          <div class="min-w-0 rounded-lg border border-finora-line p-4">
+          <div class="min-w-0 rounded-lg border border-finora-line p-3">
             <dt class="font-semibold">Último sucesso confirmado</dt>
             <dd class="mt-1 break-words text-sm leading-6">
               @if (snapshot.summary.coverage.lastSuccessfulImportAtUtc; as lastSuccess) {
@@ -176,7 +178,7 @@
             </dd>
           </div>
 
-          <div class="min-w-0 rounded-lg border border-finora-line p-4">
+          <div class="min-w-0 rounded-lg border border-finora-line p-3">
             <dt class="font-semibold">Janela do último sucesso</dt>
             @if (snapshot.summary.coverage.lastSuccessfulWindow; as window) {
               <dd class="mt-1 break-words text-sm leading-6">
@@ -195,7 +197,7 @@
             }
           </div>
 
-          <div class="min-w-0 rounded-lg border border-finora-line p-4">
+          <div class="min-w-0 rounded-lg border border-finora-line p-3">
             <dt class="font-semibold">Execução mais recente</dt>
             @if (snapshot.summary.coverage.latestExecution; as execution) {
               <dd class="mt-1 text-sm leading-6">Estado: {{ executionLabel(execution.state) }}</dd>

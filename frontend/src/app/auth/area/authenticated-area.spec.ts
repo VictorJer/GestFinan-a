@@ -1,6 +1,7 @@
 import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { vi } from 'vitest';
 import { API_BASE_URL } from '../../api-base-url.token';
 import { apiAuthInterceptor } from '../api-auth.interceptor';
 import { SessionService } from '../session';
@@ -76,6 +77,7 @@ describe('Área protegida de cartões e conexão', () => {
     fixture?.destroy();
     fixture = undefined;
     backend.verify({ ignoreCancelled: true });
+    vi.useRealTimers();
   });
 
   // A primeira renderização distingue carregamento; respostas vazias/desconhecidas não viram fatos financeiros.
@@ -213,6 +215,78 @@ describe('Área protegida de cartões e conexão', () => {
     expect(root.textContent).toContain('Solicitação aceita');
     expect(root.textContent).toContain('ainda não confirma importação concluída');
     expect(root.textContent).not.toContain('Importação concluída e confirmada');
+    backend.expectNone((request) => request.method === 'POST');
+  });
+
+  // A tela encerra polling local em 60 s e oferece GET da mesma SyncRun sem habilitar novo POST.
+  it('reconsulta a mesma execução ainda pendente após 60 segundos e mantém o botão de nova intenção bloqueado', () => {
+    vi.useFakeTimers();
+    const root = mountArea();
+    backend.expectOne(CARDS_URL).flush([]);
+    backend.expectOne(SYNC_STATE_URL).flush(syncStateResponse());
+    backend.expectOne(ON_ENTRY_URL).flush(
+      { syncRunId: SYNC_RUN_ID },
+      { status: 202, statusText: 'Accepted' },
+    );
+    TestBed.tick();
+    backend.expectOne(SYNC_RUN_URL).flush({
+      syncRunId: SYNC_RUN_ID,
+      state: 'Pending',
+      finishedAtUtc: null,
+      coverageState: 'Unknown',
+      failureCode: null,
+    });
+
+    for (let interval = 0; interval < 29; interval++) {
+      vi.advanceTimersByTime(2000);
+      backend.expectOne(SYNC_RUN_URL).flush({
+        syncRunId: SYNC_RUN_ID,
+        state: 'Pending',
+        finishedAtUtc: null,
+        coverageState: 'Unknown',
+        failureCode: null,
+      });
+    }
+    vi.advanceTimersByTime(2000);
+    fixture!.detectChanges();
+
+    expect(root.textContent).toContain('chegou a 60 segundos');
+    const updateButton = Array.from(root.querySelectorAll('button')).find((button) =>
+      button.textContent?.includes('Aguardando atualização'),
+    ) as HTMLButtonElement;
+    expect(updateButton.disabled).toBe(true);
+    const recheckButton = Array.from(root.querySelectorAll('button')).find((button) =>
+      button.textContent?.includes('Reconsultar mesma execução'),
+    ) as HTMLButtonElement;
+
+    recheckButton.click();
+    fixture!.detectChanges();
+    const recheck = backend.expectOne(SYNC_RUN_URL);
+    expect(recheck.request.method).toBe('GET');
+    expect(recheckButton.disabled).toBe(true);
+    recheck.flush({
+      syncRunId: SYNC_RUN_ID,
+      state: 'Pending',
+      finishedAtUtc: null,
+      coverageState: 'Unknown',
+      failureCode: null,
+    });
+    fixture!.detectChanges();
+
+    expect(root.textContent).toContain('continua pendente');
+    expect(updateButton.disabled).toBe(true);
+
+    // Falha da consulta mantém a mesma execução não confirmada e não habilita uma intenção substituta.
+    recheckButton.click();
+    fixture!.detectChanges();
+    backend.expectOne(SYNC_RUN_URL).flush(
+      { title: 'synthetic unavailable response' },
+      { status: 503, statusText: 'Service Unavailable' },
+    );
+    fixture!.detectChanges();
+
+    expect(root.textContent).toContain('Não foi possível consultar novamente esta execução');
+    expect(updateButton.disabled).toBe(true);
     backend.expectNone((request) => request.method === 'POST');
   });
 

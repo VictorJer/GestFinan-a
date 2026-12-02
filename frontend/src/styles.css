@@ -1,5 +1,5 @@
 /* Centraliza o Tailwind e os estilos globais usados pelo shell público. */
-@import "tailwindcss";
+@import 'tailwindcss';
 
 /* Preserva a identidade visual e escurece o texto auxiliar para contraste AA em superfícies claras. */
 @theme {
@@ -14,8 +14,8 @@
   --color-finora-nav-active: #8060cf;
   --color-finora-surface: #ffffff;
   --color-finora-focus: #b2a1ed;
-  --font-finora-sans: "DM Sans", system-ui, sans-serif;
-  --font-finora-display: "Manrope", system-ui, sans-serif;
+  --font-finora-sans: 'DM Sans', system-ui, sans-serif;
+  --font-finora-display: 'Manrope', system-ui, sans-serif;
   --radius-finora-panel: 18px;
   --radius-finora-control: 9px;
   /* Transiciona depois dos limites documentados de 560 px e 900 px. */
@@ -55,20 +55,20 @@ body {
   opacity: 1;
 }
 
-/* Mantém a visão em uma coluna estreita e separa conteúdo e apoio operacional quando há largura. */
+/* Reorganiza resumo, distribuições e cobertura sem deslocar a ordem semântica dos cartões. */
 .dashboard-overview-grid,
-.dashboard-overview-primary {
+.dashboard-overview-distributions-grid {
   display: grid;
   min-width: 0;
-  gap: 1.5rem;
+  gap: 1rem;
 }
 
 .dashboard-overview-grid {
   grid-template-columns: minmax(0, 1fr);
 }
 
-/* Faz os grupos internos refluírem sem depender de larguras mínimas ou esconder dados essenciais. */
-.dashboard-overview-distributions-grid,
+/* Mantém cada dimensão em pares de contagens e impede que rótulos longos causem rolagem lateral. */
+.dashboard-overview-counts,
 .dashboard-overview-coverage-grid,
 .dashboard-applied-filters-values {
   display: grid;
@@ -77,8 +77,13 @@ body {
   gap: 1rem;
 }
 
-.dashboard-overview-distributions-grid dt,
-.dashboard-overview-distributions-grid dd,
+.dashboard-overview-counts {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
+.dashboard-overview-counts dt,
+.dashboard-overview-counts dd,
 .dashboard-overview-coverage-grid dd {
   overflow-wrap: anywhere;
 }
@@ -88,20 +93,28 @@ body {
   min-width: 0;
 }
 
-/* O breakpoint acompanha o shell compacto; a coluna lateral conserva janela e execução visíveis. */
+/* Em telas amplas, o resumo e as distribuições dividem a primeira linha; cobertura fica abaixo. */
 @media (min-width: 56.3125rem) {
   .dashboard-overview-grid {
-    grid-template-columns: minmax(0, 1.45fr) minmax(15rem, 1fr);
+    grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
     align-items: start;
   }
-}
 
-/* Abre os agrupamentos internos apenas quando os cartões têm espaço para leitura sem truncamento. */
-@media (min-width: 80rem) {
+  .dashboard-overview-coverage {
+    grid-column: 1 / -1;
+  }
+
   .dashboard-overview-distributions-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
+  .dashboard-overview-coverage-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+/* Amplia filtros aplicados em desktop largo sem comprimir os cartões de contagem. */
+@media (min-width: 80rem) {
   .dashboard-applied-filters-values {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
@@ -109,9 +122,8 @@ body {
 
 /* Em telas estreitas, reduz apenas os intervalos e oferece o link em toda a largura disponível. */
 @media (max-width: 35rem) {
-  .dashboard-overview-grid,
-  .dashboard-overview-primary {
-    gap: 1rem;
+  .dashboard-overview-grid {
+    gap: 0.75rem;
   }
 
   .dashboard-overview-distributions-grid,

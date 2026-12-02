@@ -186,8 +186,81 @@ describe('Acompanhamento limitado de SyncRun', () => {
       status: 'unconfirmed',
       syncRunId: SYNC_RUN_ID,
       failure: 'timeout',
+      rechecking: false,
+      lastObservedState: null,
     });
     backend.expectNone(SYNC_RUN_URL);
+    backend.expectNone((request) => request.method === 'POST');
+  });
+
+  // A releitura manual observa o mesmo ID e conserva o bloqueio quando o servidor ainda responde ativo.
+  it.each(['Pending', 'Running'])('reconsulta a mesma execução e preserva bloqueios se continua %s', (runState) => {
+    vi.useFakeTimers();
+    startSession();
+    tracker.start(SYNC_RUN_ID);
+    backend.expectOne(SYNC_RUN_URL);
+    vi.advanceTimersByTime(60_000);
+
+    tracker.recheckSameRun();
+    const reread = backend.expectOne(SYNC_RUN_URL);
+    expect(reread.request.method).toBe('GET');
+    reread.flush(runResponse(runState));
+
+    expect(tracker.state()).toEqual({
+      status: 'unconfirmed',
+      syncRunId: SYNC_RUN_ID,
+      failure: 'timeout',
+      rechecking: false,
+      lastObservedState: runState.toLowerCase(),
+    });
+    tracker.recheckSameRun();
+    backend.expectOne(SYNC_RUN_URL).flush(runResponse('Running'));
+    expect(tracker.state().status).toBe('unconfirmed');
+    backend.expectNone((request) => request.method === 'POST');
+  });
+
+  // Estado terminal só resolve a intenção após reconciliar os snapshots pertencentes à mesma SyncRun.
+  it('confirma somente resultado terminal depois da releitura manual da mesma execução', () => {
+    vi.useFakeTimers();
+    startSession();
+    tracker.start(SYNC_RUN_ID);
+    backend.expectOne(SYNC_RUN_URL);
+    vi.advanceTimersByTime(60_000);
+
+    tracker.recheckSameRun();
+    backend.expectOne(SYNC_RUN_URL).flush(runResponse('Succeeded'));
+    backend.expectOne(CARDS_URL).flush([]);
+    backend.expectOne(SYNC_STATE_URL).flush(
+      syncStateResponse(SYNC_RUN_ID, 'Succeeded', '2026-11-25T10:05:00Z'),
+    );
+
+    expect(tracker.state().status).toBe('succeeded');
+    backend.expectNone((request) => request.method === 'POST');
+  });
+
+  // Falha de leitura preserva a execução não confirmada; logout cancela uma nova tentativa GET em voo.
+  it('mantém o bloqueio após indisponibilidade e cancela a releitura no logout', () => {
+    vi.useFakeTimers();
+    const generation = startSession();
+    tracker.start(SYNC_RUN_ID);
+    backend.expectOne(SYNC_RUN_URL);
+    vi.advanceTimersByTime(60_000);
+
+    tracker.recheckSameRun();
+    backend.expectOne(SYNC_RUN_URL).flush(
+      { title: 'private status error' },
+      { status: 503, statusText: 'Service Unavailable' },
+    );
+    expect(tracker.state().status).toBe('unconfirmed');
+    expect(tracker.state().failure).toBe('unavailable');
+
+    tracker.recheckSameRun();
+    const pending = backend.expectOne(SYNC_RUN_URL);
+    session.endSessionForGeneration(generation);
+    TestBed.tick();
+
+    expect(pending.cancelled).toBe(true);
+    expect(tracker.state().status).toBe('idle');
     backend.expectNone((request) => request.method === 'POST');
   });
 

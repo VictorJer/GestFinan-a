@@ -233,17 +233,19 @@ public sealed class FinancialTransactionImportPromoter(FinoraDbContext dbContext
                     && externalAccountIds.Contains(card.ExternalId))
                 .ToListAsync(cancellationToken);
             var cardsByExternalId = cards.ToDictionary(card => card.ExternalId, StringComparer.Ordinal);
+            // Identificação só acompanha a mesma conta externa; campos ausentes preservam o último valor confirmado.
             foreach (var sourceAccount in snapshot.Accounts)
             {
                 if (cardsByExternalId.TryGetValue(sourceAccount.ExternalId, out var existingCard))
                 {
-                    existingCard.UpdateSourceCurrency(sourceAccount.CurrencyCode);
+                    existingCard.UpdateSourceDetails(
+                        sourceAccount.CurrencyCode, sourceAccount.Name, sourceAccount.LastFour);
                 }
                 else
                 {
                     var newCard = CardAccount.Create(
                         Guid.NewGuid(), connection.UserId, connection.Id, sourceAccount.ExternalId,
-                        sourceAccount.CurrencyCode);
+                        sourceAccount.CurrencyCode, sourceAccount.Name, sourceAccount.LastFour);
                     dbContext.Set<CardAccount>().Add(newCard);
                     cardsByExternalId.Add(sourceAccount.ExternalId, newCard);
                 }

@@ -215,6 +215,11 @@ describe('Apresentação da visão descritiva', () => {
       ['H3', 'Situação do movimento'],
       ['H2', 'Cobertura da consulta'],
     ]);
+    // Cada eixo mantém sua grade de contagens e a cobertura continua em três cartões identificados.
+    expect(page.querySelector('.dashboard-overview-grid')?.children).toHaveLength(3);
+    expect(page.querySelectorAll('.dashboard-overview-counts')).toHaveLength(2);
+    expect(page.querySelectorAll('.dashboard-overview-counts > div')).toHaveLength(10);
+    expect(page.querySelectorAll('.dashboard-overview-coverage-grid > div')).toHaveLength(3);
     expect(page.querySelector('a[href="/area/movimentos"]')?.textContent).toContain(
       'Abrir lista de movimentos',
     );
@@ -372,19 +377,21 @@ describe('Apresentação da visão descritiva', () => {
   // Uma falha de retry identifica o resumo anterior da mesma sessão sem confundi-lo com sucesso novo.
   it('diferencia resposta anterior de falha e repete apenas o GET do resumo', () => {
     const { fixture, http } = createAuthenticatedApiPage();
-    http.expectOne((request) => request.url === DASHBOARD_URL).flush(
-      summary(12, {
-        lastSuccessfulImportAtUtc: '2026-11-24T10:00:00Z',
-        lastSuccessfulWindow: {
-          requestedFrom: '2026-11-01',
-          requestedToExclusive: '2026-12-01',
-          observedFrom: '2026-11-01',
-          observedTo: '2026-11-24',
-          coverageState: 'Partial',
-        },
-        latestExecution: null,
-      }),
-    );
+    http
+      .expectOne((request) => request.url === DASHBOARD_URL)
+      .flush(
+        summary(12, {
+          lastSuccessfulImportAtUtc: '2026-11-24T10:00:00Z',
+          lastSuccessfulWindow: {
+            requestedFrom: '2026-11-01',
+            requestedToExclusive: '2026-12-01',
+            observedFrom: '2026-11-01',
+            observedTo: '2026-11-24',
+            coverageState: 'Partial',
+          },
+          latestExecution: null,
+        }),
+      );
     fixture.detectChanges();
 
     fixture.componentInstance.retry();

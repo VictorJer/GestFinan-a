@@ -2394,3 +2394,61 @@ Sem respostas com movimentos, a tabela não foi exibida no browser; sua rolagem 
 Após a conferência acima, o titular aceitou explicitamente a entrega local e autorizou sincronizar/arquivar o OpenSpec, criar commits pelo committer, fazer push e abrir PR. A mudança ficou sincronizada e arquivada em `openspec/changes/archive/2026-12-01-refinar-frontend-prototipo/`; commits de implementação e documentação: `eaf82b5` e `d926c0d`. O PR [#63](https://github.com/VictorJer/GestFinan-a/pull/63) foi aberto contra `main`. Como `main` avançou pelo PR #62 durante o encaminhamento, o titular autorizou incorporar `origin/main` à branch do PR; o merge commit `0b1ed27` resolveu o conflito em `docs/AMBIENTE.md` na branch de feature. Isso não integrou o PR em `main`.
 
 Na consulta GitHub de 1/12/2026 às 18:48 UTC para o head `0b1ed27`, `backend-no-postgres` e `frontend-validation` estavam `SUCCESS`, e `backend-postgres` estava `IN_PROGRESS`; `reviews` e `reviewDecision` não reportavam aprovação. O agente continuou o acompanhamento para o head atualizado. Os 296 testes e o build são validações locais; a inspeção usou apenas mock/credenciais sintéticas e não comprova integração real. Não houve merge do PR nem deploy.
+
+## Correção de dados/usabilidade do frontend — validação sintética B/C (1/12/2026)
+
+### B — identificação opcional do cartão
+
+O catálogo [`PLUGGY-CONTRACT.md`](PLUGGY-CONTRACT.md) agora registra as fontes públicas `Account.name` e `Account.number`, incluindo o exemplo oficial `xxxx8670`. A disponibilidade desses campos para uma conexão/titular não foi observada: nenhuma requisição Pluggy foi feita. A projeção local aceita nome descritivo sem sequência longa de dígitos e final em quatro dígitos ASCII ou `xxxx` seguido de quatro dígitos; formatos ambíguos ficam indisponíveis. A promoção atualiza o mesmo cartão por identidade externa e preserva nome/final confirmados quando uma resposta posterior os omite. Foi acrescentado teste PostgreSQL sintético para atualização, preservação de anotação/decisão e rollback, mas **esse teste não foi executado**.
+
+`dotnet test backend/tests/Finora.Api.Tests/Finora.Api.Tests.csproj --artifacts-path ... --no-restore --filter "FullyQualifiedName~PluggyTransactionImportPaginationTests|FullyQualifiedName~PluggyTransactionImportReaderTests|FullyQualifiedName~FinancialDataEntityTests"` passou **30/30**, sem ignorados, em diretório de artefatos isolado. A compilação incluiu o teste de promoção PostgreSQL, mas não o executou. `FINORA_TEST_CONNECTION_STRING` não está configurada; não houve conexão PostgreSQL, execução de migration, teste de `GET /api/cards`/`CurrentCardsReader` com banco ou consulta a banco pessoal. Portanto, B/2.2–2.3 permanecem abertas até a validação PostgreSQL/API requerida; a tela foi conferida abaixo somente com respostas sintéticas.
+
+### C — acompanhamento da mesma SyncRun
+
+`npm test -- --watch=false` passou **337/337** em 27 arquivos. `npm run build` terminou com sucesso, mas reportou que o bundle inicial de **506,03 kB** excede o orçamento configurado de **500 kB** em **6,03 kB**; o aviso não foi ocultado nem ajustado fora do escopo.
+
+A inspeção de browser usou o frontend local e um mock HTTP descartável vinculado exclusivamente a `127.0.0.1:5089`, com sessão, cartões, IDs e execução sintéticos. Foram verificados home e área protegida em **1440×900**, **390×844** e **720×450 CSS px**; o último viewport é somente aproximação de reflow a 200% de 1440×900, não zoom nativo. Não houve overflow horizontal nos viewports medidos nem erro de console. A UI mostrou `Mastercard Black`/`8670` no cartão sintético e indisponibilidade honesta no cartão sem identificação.
+
+No cenário visual, o mock respondeu ao único POST `on-entry` com aceite sintético e manteve a mesma execução em `Pending`. Após 60 segundos, a interface explicou que o limite era somente local, manteve desabilitada a ação de nova atualização e exibiu **Reconsultar mesma execução**. O clique fez um GET para o mesmo GUID; a resposta `Pending` conservou o bloqueio, sem novo POST. A lista de rede continha somente frontend/fixture loopback; não houve API financeira real, Pluggy, broker, migration ou dado real. As capturas foram salvas apenas no diretório ignorado `.playwright-mcp/`, fora do diff.
+
+### Diagnóstico estático FNR-040 — sem operação de broker
+
+A leitura de `AuthenticationServiceCollectionExtensions`, `SyncRunExecutionRecoveryService`, `SyncRunExecutionRecoveryCoordinator`, `SyncRunExecutionConsumer`, seus testes e `openspec/changes/rabbitmq-executor-free-stack` confirma somente o desenho do código: quando a configuração RabbitMQ está presente na composição autenticada, a API registra transporte/consumer e o serviço hosted de recovery; o consumer tem watchdog interno máximo de onze minutos. O recovery roda no processo da API a cada 15 segundos, seleciona no máximo 50 candidatas por passagem e, sob lock da conexão/transação, reencaminha pela outbox a mesma SyncRun pendente vencida ou em execução sem lease vigente, sem iniciar importação no reconciliador. Os testes PostgreSQL existentes cobrem vencimento, concorrência, lease, rollback e redelivery, enquanto o teste de integração RabbitMQ separado usa transporte real e leitor financeiro sintético.
+
+Essa foi inspeção estática de código/testes/documentos, **não** diagnóstico operacional: não foram consultados processos, filas, mensagens, consumers ou estado do broker; os testes PostgreSQL/RabbitMQ de recovery não foram executados nesta rodada. A mudança C limita-se a reler o GET da mesma SyncRun e não implementa nem declara recuperação do executor. FNR-040 permanece em **3/13**; 1.3, 2.1–2.4, 3.1–3.3 e 4.1–4.2 continuam gates próprios em aberto. Não houve alteração nos artefatos FNR-040.
+
+`openspec validate corrigir-dados-e-usabilidade-frontend --strict` passou. `git diff --check` não encontrou erros de whitespace; Git emitiu apenas os avisos usuais de conversão LF/CRLF. Esses resultados são locais e não substituem validação PostgreSQL, checks GitHub, integração ou aceite.
+
+## Evidências finais B/4.1 — correção de dados/usabilidade do frontend (1/12/2026)
+
+A seção B acima registra a fotografia anterior à execução PostgreSQL. Esta seção atualiza somente o estado das tarefas B/2.2–2.3 e validação 4.1; não altera requisitos/decisões de PRD/TDD, o backlog ou a FNR-040.
+
+### PostgreSQL descartável e regressões backend
+
+Em um processo PowerShell único, a configuração de `.env` (ignorado pelo Git) foi resolvida em memória pelo Compose. Antes do startup, foram confirmados database e usuário allowlisted, segredo presente, imagem `postgres:18`, target `5432`, bind exclusivamente `127.0.0.1`, `tmpfs` em `/var/lib/postgresql`, ausência de volumes persistentes, projeto Compose novo e porta livre diante de listeners e bindings de containers existentes. Depois do startup, o container do projeto exclusivo foi conferido novamente quanto a imagem, healthcheck, database/usuário, porta loopback, `tmpfs` e ausência de mounts de volume. `FINORA_TEST_CONNECTION_STRING` foi construída em memória somente depois dessas verificações e `ConnectionStrings__Finora` permaneceu removida durante os testes; a fixture revalidou host/database antes da conexão e do reset/migrations. Nenhum valor de credencial ou connection string foi impresso.
+
+O projeto descartável `finora-test-accept-7c9966908cbd` usou exclusivamente o banco `finora_integration_test`, armazenamento `tmpfs` e fixtures sintéticas. As seleções foram executadas em invocações separadas para serializar os testes que recriam o schema:
+
+- `PluggyTransactionImportPaginationTests|PluggyTransactionImportReaderTests|FinancialDataEntityTests`: **30/30**, sem conexão PostgreSQL nem rede externa.
+- `PostgreSqlFinancialTransactionImportPromotionTests`: **13/13**, incluindo promoção inicial/atualização idempotente, preservação de identidade e moeda, ausência de identificação, anotação/recorrência e rollback/falhas de commit.
+- `PostgreSqlCurrentCardsReaderTests`: **2/2**, incluindo titularidade, conexão ausente/ambígua e valores mascarados/nulos.
+- `PostgreSqlCardsApiTests`: **4/4**, incluindo Bearer/sessão, conexão própria, respostas ausentes/ambíguas e allowlist de campos sem ID externo, número completo ou limites.
+- `PostgreSqlFinancialTransactionImportIdentityTests`: **1/1**, verificando identidade externa estável, importação repetida e preservação de anotação.
+
+O projeto de testes foi compilado com `--artifacts-path` sob o diretório temporário aprovado, preservando saídas do backend já em uso; `dotnet build backend/tests/Finora.Api.Tests/Finora.Api.Tests.csproj --artifacts-path <diretório-temporário> --verbosity minimal` terminou com código 0. A primeira rodada `--no-build` observou 12 casos da promoção em um assembly anterior à última edição do fonte e não foi usada como evidência final; a recompilação isolada executou os 13 métodos atuais e passou. O total PostgreSQL final foi **20/20**, sem falhas ou ignorados.
+
+Ao terminar, somente o projeto Compose exclusivo desta execução foi removido; containers, redes, volumes e listener desse projeto ficaram ausentes. As variáveis de processo observadas (`POSTGRES_TEST_*`, `FINORA_TEST_CONNECTION_STRING` e `ConnectionStrings__Finora`) foram restauradas ao estado anterior. O inventário de recursos preexistentes não foi alvo da limpeza. As migrations acionadas pelos testes ficaram confinadas ao banco descartável em `tmpfs`; nenhuma migration de aplicação foi adicionada. Não houve acesso a PostgreSQL de desenvolvimento/pessoal ou Neon, Pluggy, broker/RabbitMQ real, nem execução hospedada.
+
+### Frontend, validação estrita e limites
+
+A suíte frontend previamente executada passou **337/337**. `npm run build` concluiu, mantendo o aviso de bundle inicial de **506,03 kB** contra orçamento de **500 kB** (excesso de **6,03 kB**); o orçamento não foi aumentado nem o aviso suprimido. A conferência browser anterior usou mock loopback e dados sintéticos, não respostas da API financeira real.
+
+Após esta atualização, `openspec validate corrigir-dados-e-usabilidade-frontend --strict` e `git diff --check` foram repetidos localmente. Não há checks GitHub associados como evidência desta validação. FNR-040 permanece **3/13** e sem diagnóstico operacional do broker/consumer; os campos opcionais de conta ainda não foram observados em uma conexão Pluggy real. O titular aceitou explicitamente a entrega local nesta revisão. Conforme o escopo confirmado, a mudança permanece sem sync/arquivo, commit, PR ou deploy; não há alegação de integração/publicação.
+
+### Atualização posterior — sync, arquivo e commits locais (1/12/2026)
+
+Após a autorização explícita do titular para continuar a entrega, as sete deltas foram sincronizadas às specs principais como dez requisitos adicionados, sem modificar conteúdo anterior; a comparação textual confirmou requisitos e cenários idênticos. `openspec validate --specs` passou **28/28**, a validação estrita da mudança passou antes do arquivo, e os links Markdown locais conferidos resolveram. A mudança foi arquivada em `openspec/changes/archive/2026-12-01-corrigir-dados-e-usabilidade-frontend/`.
+
+Foram criados seis commits locais nesta branch: `933749b`, `bea80a9`, `e7e3569`, `65f40c0`, `f59ff54` e `55aeef8`. No momento deste registro, o push e a abertura do PR ainda estavam pendentes; não houve merge nem deploy. A validação agregada `openspec validate --archived --strict` reconheceu esta mudança como completa, mas também sinalizou uma tarefa histórica incompleta em `2026-11-27-validar-checkpoint-p0-local` (9/10), fora desta entrega e não alterada.
+
+Permanecem os limites já registrados: o bundle inicial é **506,03 kB** frente ao orçamento de **500 kB**; `Account.name`/`Account.number` não foram confirmados em conexão Pluggy real; e FNR-040 segue em **3/13**, sem diagnóstico operacional do broker. Estas evidências locais não representam aprovação de checks GitHub, integração ou publicação.

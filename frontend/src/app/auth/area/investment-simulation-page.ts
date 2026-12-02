@@ -9,6 +9,7 @@ import {
   InvestmentSimulationStateService,
   SavedInvestmentSimulationScenario,
 } from './investment-simulation-state';
+import { isMoneyInputAtMost, MONEY_INPUT_PATTERN, parseMoneyInput } from './money-input';
 
 type SimulationDraftField = 'initialAmount' | 'monthlyContribution' | 'annualRatePercent' | 'years';
 
@@ -37,8 +38,6 @@ const INITIAL_DRAFT: SimulationDraft = {
 const INITIAL_AMOUNT_LIMIT = '10000000.00';
 const MONTHLY_CONTRIBUTION_LIMIT = '1000000.00';
 const ANNUAL_RATE_LIMIT = '50.00';
-const INITIAL_AMOUNT_PATTERN = '^(?:0|[1-9]\\d{0,7})\\.\\d{2}$';
-const MONTHLY_CONTRIBUTION_PATTERN = '^(?:0|[1-9]\\d{0,6})\\.\\d{2}$';
 const ANNUAL_RATE_PATTERN = '^(?:0|[1-9]\\d?)\\.\\d{2}$';
 const YEARS_PATTERN = '^(?:[1-9]|[12]\\d|30)$';
 const DECIMAL_PATTERN = /^(0|[1-9]\d*)\.(\d{2})$/;
@@ -65,8 +64,8 @@ export class InvestmentSimulationPage implements OnInit, OnDestroy {
       ? createChartGeometry(current.result)
       : null;
   });
-  readonly initialAmountPattern = INITIAL_AMOUNT_PATTERN;
-  readonly monthlyContributionPattern = MONTHLY_CONTRIBUTION_PATTERN;
+  readonly initialAmountPattern = MONEY_INPUT_PATTERN;
+  readonly monthlyContributionPattern = MONEY_INPUT_PATTERN;
   readonly annualRatePattern = ANNUAL_RATE_PATTERN;
   readonly yearsPattern = YEARS_PATTERN;
   readonly portfolioReadStatus = signal<'idle' | 'loading' | 'success' | 'error'>('idle');
@@ -236,7 +235,7 @@ export class InvestmentSimulationPage implements OnInit, OnDestroy {
     this.publishDraftIfValid();
   }
 
-  // Entradas inválidas limpam a projeção atual; entradas válidas permanecem textuais até a API.
+  // Entradas permanecem no formato digitado; valores monetários são normalizados antes do cálculo.
   private publishDraftIfValid(): void {
     const draft = this.draft();
     const errors = validateDraft(draft);
@@ -245,9 +244,16 @@ export class InvestmentSimulationPage implements OnInit, OnDestroy {
       return;
     }
 
+    const initialAmount = parseMoneyInput(draft.initialAmount);
+    const monthlyContribution = parseMoneyInput(draft.monthlyContribution);
+    if (initialAmount === null || monthlyContribution === null) {
+      this.simulationState.updateInput(null);
+      return;
+    }
+
     this.simulationState.updateInput({
-      initialAmount: draft.initialAmount,
-      monthlyContribution: draft.monthlyContribution,
+      initialAmount,
+      monthlyContribution,
       annualRatePercent: draft.annualRatePercent,
       years: Number(draft.years),
     });
@@ -306,11 +312,17 @@ function validateMoneyField(
     return `Informe o ${label}.`;
   }
 
-  if (!DECIMAL_PATTERN.test(value)) {
+  if (unit === 'currency' && parseMoneyInput(value) === null) {
+    return 'Use vírgula e duas casas decimais, com milhares bem agrupados, ou ponto sem agrupamento.';
+  }
+
+  if (unit === 'percentage' && !DECIMAL_PATTERN.test(value)) {
     return 'Use ponto e exatamente duas casas decimais, sem separador de milhar.';
   }
 
-  if (!isAtMostDecimal(value, maximum)) {
+  const isWithinMaximum =
+    unit === 'currency' ? isMoneyInputAtMost(value, maximum) : isAtMostDecimal(value, maximum);
+  if (!isWithinMaximum) {
     const formattedMaximum = formatDecimalForValidation(maximum);
     return unit === 'currency'
       ? `O limite para este campo é ${formattedMaximum}.`

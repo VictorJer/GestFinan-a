@@ -125,16 +125,40 @@ describe('Jornada local do simulador de aportes', () => {
     expect(simulationState.view().status).toBe('confirmed');
     expect(root.textContent).toContain('R$\u00a041.200,00');
 
+    // Formato misto inválido remove o resultado anterior e não chega a produzir uma intenção HTTP.
+    const initialAmount = root.querySelector<HTMLInputElement>('#simulation-initial-amount')!;
+    initialAmount.value = '1,234.56';
+    initialAmount.dispatchEvent(new Event('input', { bubbles: true }));
+    fixture.detectChanges();
+    expect(simulationState.view().status).toBe('idle');
+    expect(root.querySelector('svg')).toBeNull();
+    vi.advanceTimersByTime(DEBOUNCE_DELAY_MS);
+    backend.expectNone(CALCULATION_URL);
+
+    // A entrada brasileira válida é enviada em forma canônica, preservando exatamente os centavos.
+    initialAmount.value = '1.234,56';
+    initialAmount.dispatchEvent(new Event('input', { bubbles: true }));
+    fixture.detectChanges();
+    vi.advanceTimersByTime(DEBOUNCE_DELAY_MS);
+    const localizedCalculation = backend.expectOne(CALCULATION_URL);
+    expect(localizedCalculation.request.body).toEqual({
+      ...DEFAULT_INPUT,
+      initialAmount: '1234.56',
+    });
+    localizedCalculation.flush(simulationResponse());
+    fixture.detectChanges();
+
     // A edição real do formulário aciona o debounce e o cliente protegido com strings monetárias.
     const contribution = root.querySelector<HTMLInputElement>('#simulation-monthly-contribution')!;
-    contribution.value = '600.00';
+    contribution.value = '600,02';
     contribution.dispatchEvent(new Event('input', { bubbles: true }));
     fixture.detectChanges();
     vi.advanceTimersByTime(DEBOUNCE_DELAY_MS);
     const editedCalculation = backend.expectOne(CALCULATION_URL);
     expect(editedCalculation.request.body).toEqual({
       ...DEFAULT_INPUT,
-      monthlyContribution: '600.00',
+      initialAmount: '1234.56',
+      monthlyContribution: '600.02',
     });
     editedCalculation.flush(simulationResponse(5, 1));
     fixture.detectChanges();
@@ -146,7 +170,8 @@ describe('Jornada local do simulador de aportes', () => {
     fixture.detectChanges();
     const savedScenario = simulationState.savedScenarios()[0]!;
     expect(simulationState.savedScenarios()).toHaveLength(1);
-    expect(savedScenario.input.monthlyContribution).toBe('600.00');
+    expect(savedScenario.input.initialAmount).toBe('1234.56');
+    expect(savedScenario.input.monthlyContribution).toBe('600.02');
     expect(savedScenario.result.points).toHaveLength(61);
 
     // Uma nova taxa confirma outro resultado e permite comparar a série atual com a cópia guardada.
@@ -158,7 +183,8 @@ describe('Jornada local do simulador de aportes', () => {
     const comparisonCalculation = backend.expectOne(CALCULATION_URL);
     expect(comparisonCalculation.request.body).toEqual({
       ...DEFAULT_INPUT,
-      monthlyContribution: '600.00',
+      initialAmount: '1234.56',
+      monthlyContribution: '600.02',
       annualRatePercent: '12.00',
     });
     comparisonCalculation.flush(simulationResponse(5, 2));
@@ -183,7 +209,7 @@ describe('Jornada local do simulador de aportes', () => {
     expect(root.querySelector<HTMLInputElement>('#simulation-initial-amount')?.value).toBe(
       '125.75',
     );
-    expect(simulationState.savedScenarios()[0]?.input.initialAmount).toBe('10000.00');
+    expect(simulationState.savedScenarios()[0]?.input.initialAmount).toBe('1234.56');
 
     // A leitura copiada solicita novo cálculo, mas não altera a cópia anterior nem grava a carteira.
     vi.advanceTimersByTime(DEBOUNCE_DELAY_MS);
@@ -191,7 +217,7 @@ describe('Jornada local do simulador de aportes', () => {
     expect(copiedValueCalculation.request.body).toEqual({
       ...DEFAULT_INPUT,
       initialAmount: '125.75',
-      monthlyContribution: '600.00',
+      monthlyContribution: '600.02',
       annualRatePercent: '12.00',
     });
     copiedValueCalculation.flush(simulationResponse(5, 3));

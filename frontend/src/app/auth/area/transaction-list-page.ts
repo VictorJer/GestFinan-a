@@ -419,6 +419,38 @@ export class TransactionListPage implements OnInit, OnDestroy {
     );
   }
 
+  // Distingue uma seleção realmente oferecida do primeiro item que o select nativo escolheria.
+  hasMovementCategorySelection(movement: TransactionMovement): boolean {
+    const selection = this.movementCategorySelection(movement);
+    return this.categoryOptions().some(
+      (category) => this.categorySelectionValue(category) === selection,
+    );
+  }
+
+  // Explica se o seletor aguarda o catálogo ou se a associação confirmada não está disponível nele.
+  movementCategoryPlaceholder(movement: TransactionMovement): string {
+    switch (this.categoriesStatus()) {
+      case 'loading':
+        return 'Carregando categorias…';
+      case 'error':
+        return 'Categorias indisponíveis';
+      case 'loaded':
+        return this.hasMovementCategorySelection(movement)
+          ? 'Selecione uma categoria'
+          : 'Categoria não disponível';
+      default:
+        return 'Categorias não carregadas';
+    }
+  }
+
+  // Marca a opção por ID, inclusive o sentinel da categoria nula, após qualquer ordem de resposta.
+  isMovementCategoryOptionSelected(
+    movement: TransactionMovement,
+    category: CategoryOption,
+  ): boolean {
+    return this.categorySelectionValue(category) === this.movementCategorySelection(movement);
+  }
+
   // Atualiza somente o rascunho do seletor e aceita valores realmente presentes no catálogo carregado.
   updateMovementCategory(movement: TransactionMovement, event: Event): void {
     const target = event.target as { value?: unknown } | null;
@@ -748,34 +780,34 @@ export class TransactionListPage implements OnInit, OnDestroy {
 
   // Converte motivos conhecidos em texto controlado e mantém códigos novos explicitamente não reconhecidos.
   reasonLabel(reason: string): string {
-    switch (reason.toLowerCase()) {
-      case 'missingoperationtype':
+    switch (reason) {
+      case 'MISSING_OPERATION_TYPE':
         return 'Tipo de operação ausente';
-      case 'unknownoperationtype':
+      case 'UNKNOWN_OPERATION_TYPE':
         return 'Tipo de operação não reconhecido';
-      case 'contradictorytypeorsign':
+      case 'CONTRADICTORY_TYPE_OR_SIGN':
         return 'Tipo e sinal contraditórios';
-      case 'missingrequiredfield':
+      case 'MISSING_REQUIRED_FIELD':
         return 'Campo necessário ausente';
-      case 'unsupportedcurrency':
+      case 'UNSUPPORTED_CURRENCY':
         return 'Moeda não compatível';
-      case 'notpurchase':
+      case 'NOT_PURCHASE':
         return 'Não classificado como compra';
-      case 'noteffective':
+      case 'NOT_EFFECTIVE':
         return 'Não efetivado';
-      case 'unknownstatus':
+      case 'UNKNOWN_STATUS':
         return 'Situação não reconhecida';
-      case 'invalidinstallment':
+      case 'INVALID_INSTALLMENT':
         return 'Metadados de parcela inválidos';
-      case 'futureinstallment':
+      case 'FUTURE_INSTALLMENT':
         return 'Parcela futura';
-      case 'invaliddate':
+      case 'INVALID_DATE':
         return 'Data inválida';
-      case 'missingdateoffset':
+      case 'MISSING_DATE_OFFSET':
         return 'Fuso horário ausente';
-      case 'timezoneunavailable':
+      case 'TIME_ZONE_UNAVAILABLE':
         return 'Fuso horário indisponível';
-      case 'unlinkedrefund':
+      case 'UNLINKED_REFUND':
         return 'Estorno sem vínculo';
       default:
         return 'Motivo não reconhecido';
