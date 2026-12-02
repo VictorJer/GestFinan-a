@@ -81,6 +81,44 @@ public sealed class PluggyTransactionImportPaginationTests
         Assert.IsTrue(result.Snapshot.PaginationCompleted);
     }
 
+    // Fixtures documentais mantêm somente nome descritivo e final mascarado; ausência e formato inseguro viram null.
+    [TestMethod]
+    public async Task AccountIdentificationAcceptsDocumentedMasksAndIgnoresMissingOrUnsafeValues()
+    {
+        var accounts = new[]
+        {
+            Account(FirstAccount, name: "Mastercard Black", number: "xxxx8670"),
+            Account(SecondAccount, name: "Cartão sintético", number: "1234"),
+            Account("missing-identification", name: "  ", number: null),
+            Account("full-number", name: "Cartão 1234567890123456", number: "1234567890123456"),
+            Account("invalid-mask", name: "Cartão sem final", number: "**8670")
+        };
+        var handler = CreateHandler([], (path, _) => path switch
+        {
+            "/accounts" => AccountsPage(1, 1, accounts),
+            "/v2/transactions" => TransactionsPage("[]", "null"),
+            _ => throw new AssertFailedException("Request sintético inesperado: " + path)
+        });
+        using var api = CreateApi(handler);
+
+        var result = await new PluggyTransactionImportReader(api, TimeProvider.System)
+            .ReadAsync(ItemId, DateFrom, CancellationToken.None);
+
+        Assert.IsTrue(result.Succeeded);
+        var projected = result.Snapshot!.Accounts.ToDictionary(account => account.ExternalId);
+        Assert.AreEqual("Mastercard Black", projected[FirstAccount].Name);
+        Assert.AreEqual("8670", projected[FirstAccount].LastFour);
+        Assert.AreEqual("Cartão sintético", projected[SecondAccount].Name);
+        Assert.AreEqual("1234", projected[SecondAccount].LastFour);
+        Assert.IsNull(projected["missing-identification"].Name);
+        Assert.IsNull(projected["missing-identification"].LastFour);
+        Assert.IsNull(projected["full-number"].Name);
+        Assert.IsNull(projected["full-number"].LastFour);
+        Assert.AreEqual("Cartão sem final", projected["invalid-mask"].Name);
+        Assert.IsNull(projected["invalid-mask"].LastFour);
+        Assert.IsFalse(result.ToString()!.Contains("1234567890123456", StringComparison.Ordinal));
+    }
+
     // Cursor repetido e conta alheia encerram a coleta sem devolver o snapshot parcial.
     [TestMethod]
     public async Task RepeatedCursorAndForeignAccountFailClosed()
@@ -187,8 +225,13 @@ public sealed class PluggyTransactionImportPaginationTests
         JsonResponse($"{{\"page\":{page},\"total\":{accounts.Length},\"totalPages\":{totalPages},\"results\":[{string.Join(',', accounts)}]}}");
 
     // Monta somente os campos mínimos permitidos no contrato de cartão.
-    private static string Account(string id, string type = "CREDIT", string subtype = "CREDIT_CARD") =>
-        $"{{\"id\":\"{id}\",\"itemId\":\"{ItemId}\",\"type\":\"{type}\",\"subtype\":\"{subtype}\",\"currencyCode\":\"BRL\"}}";
+    private static string Account(
+        string id,
+        string type = "CREDIT",
+        string subtype = "CREDIT_CARD",
+        string? name = null,
+        string? number = null) =>
+        $"{{\"id\":\"{id}\",\"itemId\":\"{ItemId}\",\"type\":\"{type}\",\"subtype\":\"{subtype}\",\"currencyCode\":\"BRL\",\"name\":{System.Text.Json.JsonSerializer.Serialize(name)},\"number\":{System.Text.Json.JsonSerializer.Serialize(number)}}}";
 
     // Mantém movimento sintético com identidade, conta, valor, moeda e data obrigatórios.
     private static string Transaction(string id, string accountId, string date) =>

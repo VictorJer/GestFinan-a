@@ -71,12 +71,16 @@ public sealed class CardAccount
         return account;
     }
 
-    /// <summary>Atualiza somente moeda de origem para a mesma identidade contextual do cartão.</summary>
-    public void UpdateSourceCurrency(string currencyCode)
+    /// <summary>Atualiza moeda e identificação disponível sem apagar valores confirmados quando a origem os omite.</summary>
+    public void UpdateSourceDetails(string currencyCode, string? name, string? lastFour)
     {
-        var validated = Create(Id, UserId, ConnectionId, ExternalId, currencyCode, Name, LastFour,
+        var confirmedName = string.IsNullOrWhiteSpace(name) ? Name : name.Trim();
+        var confirmedLastFour = string.IsNullOrWhiteSpace(lastFour) ? LastFour : lastFour.Trim();
+        var validated = Create(Id, UserId, ConnectionId, ExternalId, currencyCode, confirmedName, confirmedLastFour,
             AvailableCreditLimit, TotalCreditLimit);
         CurrencyCode = validated.CurrencyCode;
+        Name = validated.Name;
+        LastFour = validated.LastFour;
     }
 
     /// <summary>Revalida identidade, ID opaco, moeda e limites monetários antes de cada gravação EF.</summary>

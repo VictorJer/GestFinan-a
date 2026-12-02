@@ -44,6 +44,33 @@ public sealed class FinancialDataEntityTests
         Assert.AreEqual("USD", card.CurrencyCode);
     }
 
+    // Atualiza somente valores recebidos e preserva identificação confirmada quando uma leitura posterior os omite.
+    [TestMethod]
+    public void CardSourceDetailsPreserveKnownIdentificationWhenFieldsAreMissing()
+    {
+        var card = CardAccount.Create(
+            CardAccountId,
+            UserId,
+            ConnectionId,
+            "external-card",
+            "BRL",
+            name: "Mastercard Black",
+            lastFour: "8670");
+
+        card.UpdateSourceDetails("USD", null, " ");
+
+        Assert.AreEqual("USD", card.CurrencyCode);
+        Assert.AreEqual("Mastercard Black", card.Name);
+        Assert.AreEqual("8670", card.LastFour);
+
+        card.UpdateSourceDetails("USD", "  Visa Platinum  ", "4321");
+
+        Assert.AreEqual("Visa Platinum", card.Name);
+        Assert.AreEqual("4321", card.LastFour);
+        Assert.AreEqual(CardAccountId, card.Id);
+        Assert.AreEqual("external-card", card.ExternalId);
+    }
+
     // UUIDs vazios, IDs obrigatórios vazios e instantes fora de UTC são rejeitados na criação.
     [TestMethod]
     public void RejectsMissingIdentityAndNonUtcConnectionInstants()

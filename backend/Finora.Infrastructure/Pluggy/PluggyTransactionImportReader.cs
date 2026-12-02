@@ -155,11 +155,14 @@ internal sealed class PluggyTransactionImportReader(
                         return new AccountsReadResult(null, TransactionImportFailureCode.InvalidResponse, pageNumber);
                     }
 
+                    // Os campos de identificação passam pela allowlist específica antes de entrar no snapshot transitório.
                     accounts.Add(new TransactionImportAccount(
                         account.Id,
                         account.Type,
                         account.Subtype,
-                        account.CurrencyCode ?? string.Empty));
+                        account.CurrencyCode ?? string.Empty,
+                        ReadDisplayName(account.Name),
+                        ReadDocumentedLastFour(account.Number)));
                 }
             }
         }
@@ -295,6 +298,43 @@ internal sealed class PluggyTransactionImportReader(
             && amount <= maximum
             && decimal.Round(amount, 4, MidpointRounding.ToZero) == amount;
     }
+
+    // O nome é apenas apresentação; sequências longas de dígitos são descartadas para não reter PAN por engano.
+    private static string? ReadDisplayName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return null;
+        }
+
+        var normalized = name.Trim();
+        return normalized.Count(char.IsAsciiDigit) >= 12 ? null : normalized;
+    }
+
+    // Aceita só as duas formas documentadas de cartão e nunca tenta extrair dígitos de um número completo.
+    private static string? ReadDocumentedLastFour(string? number)
+    {
+        var normalized = number?.Trim();
+        if (normalized is null)
+        {
+            return null;
+        }
+
+        if (HasExactlyFourAsciiDigits(normalized))
+        {
+            return normalized;
+        }
+
+        return normalized.Length == 8
+            && normalized[..4].Equals("xxxx", StringComparison.OrdinalIgnoreCase)
+            && HasExactlyFourAsciiDigits(normalized[4..])
+                ? normalized[4..]
+                : null;
+    }
+
+    // Dígitos Unicode visualmente semelhantes não satisfazem o contrato ASCII do final mascarado.
+    private static bool HasExactlyFourAsciiDigits(string value) =>
+        value.Length == 4 && value.All(character => character is >= '0' and <= '9');
 
     // Os extremos vêm somente das datas técnicas que a regra existente conseguiu normalizar.
     private static DateOnly? GetObservedFrom(IReadOnlyList<PluggyTransactionData> transactions)

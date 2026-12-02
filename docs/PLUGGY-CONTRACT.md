@@ -15,6 +15,7 @@ Consulta documental registrada em 15/11/2026. A documentação oficial descreve 
 - [Transactions](https://docs.pluggy.ai/en/docs/products/transactions): campos de transação, sinais, status, operação e metadados opcionais.
 - [Retrieve transaction](https://docs.pluggy.ai/en/reference/transaction/transactions-retrieve): atributos e variações do contrato de transação.
 - [Credit card installments](https://docs.pluggy.ai/en/docs/products/credit-card-installments): diferenças entre valor da parcela e total e variações institucionais da semântica de data.
+- [Accounts](https://docs.pluggy.ai/en/docs/products/accounts) e [List accounts](https://docs.pluggy.ai/en/reference/account/accounts-list): `Account.name` é o nome descritivo; para `CREDIT`/`CREDIT_CARD`, `Account.number` representa os quatro últimos dígitos e o exemplo oficial usa a forma mascarada `xxxx8670`.
 
 ## Catálogo de campos
 
@@ -32,9 +33,11 @@ Consulta documental registrada em 15/11/2026. A documentação oficial descreve 
 | `creditCardMetadata.installmentNumber`, `totalInstallments` | Metadados opcionais, sem geração artificial de parcelas. | Sim — metadados de cartão aninhados | Sim — 78/319 presentes para cada campo | Sim — presentes, ausentes e incoerentes | Ausência é distinta de zero; observação de presença não valida numeração nem cobertura de parcelas. |
 | `creditCardMetadata.purchaseDate` | Data de compra opcional, distinta da data de lançamento. | Sim — documentação de parcelas | Sim — 78/319 presentes | Sim | Semântica depende da instituição; não substituir `date`. |
 | `creditCardMetadata.billId`, `billPostDate`, `billForecastDate`, `paymentType` | Contexto opcional de fatura e parcelamento, sem efetivar por associação isolada. | Sim — metadados de cartão, sujeito à disponibilidade | `billId`: 257/319; demais: 319/319 | Sim | Presença não valida vínculo ou semântica. `billPostDate` e `billId` dependem da instituição/conector; não consultar endpoint extra nem inventar valor quando ausentes. |
+| `Account.name` | Rótulo descritivo opcional para apresentação do cartão. | Sim — campo documentado na API de contas | Não consultado nesta conexão | Sim — fixtures sintéticas | Usar somente o campo `name`; não substituir por `marketingName`, banco, bandeira ou outro dado. Nome vazio ou com sequência extensa de dígitos é descartado para não persistir número completo por engano. |
+| `Account.number` | Final mascarado opcional do cartão de crédito. | Sim — `CREDIT`/`CREDIT_CARD` representa os quatro últimos; o exemplo oficial mostra `xxxx8670` | Não consultado nesta conexão | Sim — quatro dígitos, forma `xxxx` + quatro dígitos, ausente e formato inválido | Aceitar somente quatro dígitos ASCII ou exatamente `xxxx` seguido de quatro dígitos ASCII. Número completo, máscara diferente ou formato ambíguo vira indisponível; nenhum outro campo é usado como fallback. |
 | `next` | Continuação cursor-based, transportada sem reconstruir cursor opaco. | Sim — endpoint cursor-based | Sim — nulo após uma página | Sim — cursor final e paginação múltipla | Paginação múltipla não foi observada; aceitar somente query relativa validada para host/path/filtros fixos, nunca seguir URL arbitrária. |
 
-Os campos não listados, incluindo `paymentData`, identidade completa de participantes, dados completos de merchant e `cardNumber`, não fazem parte do contrato permitido nesta validação.
+Os campos não listados, incluindo `paymentData`, identidade completa de participantes, dados completos de merchant e `cardNumber`, não fazem parte do contrato permitido nesta validação. As propriedades de conta `name` e `number` acima são sustentadas por documentação pública; **não foram observadas nesta conexão**, pois nenhuma chamada real foi feita para esta mudança. Fixtures não demonstram disponibilidade para qualquer titular ou conector.
 
 ## Filtros e limites da coleta proposta
 

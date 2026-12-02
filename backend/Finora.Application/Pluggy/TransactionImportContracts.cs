@@ -19,12 +19,14 @@ public interface ITransactionImportConnectionReader
         CancellationToken cancellationToken);
 }
 
-/// <summary>Conta de origem permitida no snapshot; não inclui campos de identificação pessoal desnecessários.</summary>
+/// <summary>Conta transitória allowlisted; nome/final só recebem valores de apresentação documentados e mascarados.</summary>
 public sealed record TransactionImportAccount(
     string ExternalId,
     string Type,
     string Subtype,
-    string CurrencyCode);
+    string CurrencyCode,
+    string? Name = null,
+    string? LastFour = null);
 
 /// <summary>Snapshot transitório das páginas validadas, mantido fora de resultados operacionais e logs.</summary>
 public sealed record TransactionImportSnapshot(

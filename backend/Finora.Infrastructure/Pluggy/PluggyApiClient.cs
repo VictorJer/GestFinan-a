@@ -362,12 +362,15 @@ internal sealed record PluggyAccountsPage(
     int TotalPages,
     IReadOnlyList<PluggyAccountResponse>? Results);
 
+// Retém somente campos da conta usados para validar pertencimento e apresentar nome/final mascarado.
 internal sealed record PluggyAccountResponse(
     string? Id,
     string? Type,
     string? Subtype,
     string? ItemId,
-    string? CurrencyCode);
+    string? CurrencyCode,
+    string? Name,
+    string? Number);
 
 // O DTO da transação retém somente IDs opacos para validar pertencimento e contar registros.
 internal sealed record PluggyTransactionsPage(

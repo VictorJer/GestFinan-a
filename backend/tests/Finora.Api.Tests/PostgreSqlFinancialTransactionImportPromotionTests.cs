@@ -411,6 +411,118 @@ public sealed class PostgreSqlFinancialTransactionImportPromotionTests
         Assert.AreEqual(2, await verification.Set<SyncRun>().CountAsync());
     }
 
+    // Identificação disponível é promovida pelo mesmo ID externo; ausência e rollback preservam dados pessoais confirmados.
+    [TestMethod]
+    public async Task CardIdentificationIsUpdatedOnlyBySuccessfulPromotionAndNullsDoNotEraseIt()
+    {
+        await using var fixture = DisposablePostgresMigrationFixture.CreateValidated();
+        await fixture.ResetToEmptySchemaAsync();
+        await fixture.Context.Database.MigrateAsync(PostgreSqlPersistenceTests.CoreMigrationId);
+        await SeedConnectionAsync(fixture.Context);
+        var connection = new TransactionImportConnection(
+            ConnectionId, UserId, "pluggy", "synthetic-item", null);
+        var transactions = new[]
+        {
+            Transaction("synthetic-first"),
+            Transaction("synthetic-second"),
+            Transaction("synthetic-third")
+        };
+        var firstSnapshot = Snapshot() with
+        {
+            Accounts = [new TransactionImportAccount(
+                "synthetic-account", "CREDIT", "CREDIT_CARD", "BRL", "Mastercard Black", "8670")],
+            Transactions = transactions
+        };
+
+        await using (var firstContext = CreateContext())
+        {
+            var result = await new FinancialTransactionImportPromoter(firstContext).PromoteAsync(
+                connection, firstSnapshot, ReferenceDate, StartedAtUtc, StartedAtUtc.AddMinutes(1),
+                CancellationToken.None);
+            Assert.IsTrue(result.Succeeded);
+        }
+
+        Guid cardId;
+        var candidateId = Guid.NewGuid();
+        await using (var personalData = CreateContext())
+        {
+            var card = await personalData.Set<CardAccount>().SingleAsync();
+            cardId = card.Id;
+            Assert.AreEqual("Mastercard Black", card.Name);
+            Assert.AreEqual("8670", card.LastFour);
+
+            var transactionIds = await personalData.Set<FinancialTransaction>()
+                .OrderBy(value => value.ExternalId)
+                .Select(value => value.Id)
+                .ToArrayAsync();
+            personalData.Set<TransactionAnnotation>().Add(TransactionAnnotation.Create(
+                transactionIds[0], UserId, null, null, "anotação sintética", StartedAtUtc));
+            personalData.Set<RecurrenceCandidate>().Add(RecurrenceCandidate.Create(
+                candidateId, UserId, "recurrence-v1", transactionIds[0], transactionIds[1], transactionIds[2],
+                StartedAtUtc));
+            personalData.Set<RecurrenceDecision>().Add(RecurrenceDecision.Create(
+                candidateId, UserId, RecurrenceDecisionKind.Installment, StartedAtUtc));
+            await personalData.SaveChangesAsync();
+        }
+
+        // Uma resposta sem identificação conserva o valor conhecido, atualiza apenas a moeda e não toca notas/decisão.
+        var missingIdentification = firstSnapshot with
+        {
+            Accounts = [new TransactionImportAccount("synthetic-account", "CREDIT", "CREDIT_CARD", "USD")]
+        };
+        await using (var secondContext = CreateContext())
+        {
+            var result = await new FinancialTransactionImportPromoter(secondContext).PromoteAsync(
+                connection, missingIdentification, ReferenceDate, StartedAtUtc.AddMinutes(2),
+                StartedAtUtc.AddMinutes(3), CancellationToken.None);
+            Assert.IsTrue(result.Succeeded);
+        }
+
+        // Valores novos substituem os antigos somente na promoção confirmada da mesma identidade de origem.
+        var updatedIdentification = firstSnapshot with
+        {
+            Accounts = [new TransactionImportAccount(
+                "synthetic-account", "CREDIT", "CREDIT_CARD", "EUR", "Visa Platinum", "4321")]
+        };
+        await using (var thirdContext = CreateContext())
+        {
+            var result = await new FinancialTransactionImportPromoter(thirdContext).PromoteAsync(
+                connection, updatedIdentification, ReferenceDate, StartedAtUtc.AddMinutes(4),
+                StartedAtUtc.AddMinutes(5), CancellationToken.None);
+            Assert.IsTrue(result.Succeeded);
+        }
+
+        // Interrompe a confirmação após SaveChanges para provar rollback dos dados já escritos na transação.
+        await using (var failureContext = CreateContext(new FailBeforePhysicalCommitInterceptor()))
+        {
+            var uncommittedChange = firstSnapshot with
+            {
+                Accounts = [new TransactionImportAccount(
+                    "synthetic-account", "CREDIT", "CREDIT_CARD", "JPY", "Nome não confirmado", "9999")]
+            };
+            var failed = await new FinancialTransactionImportPromoter(failureContext).PromoteAsync(
+                connection, uncommittedChange, ReferenceDate, StartedAtUtc.AddMinutes(6),
+                StartedAtUtc.AddMinutes(7), CancellationToken.None);
+            Assert.IsFalse(failed.Succeeded);
+            Assert.AreEqual(TransactionImportFailureCode.CommitUncertain, failed.FailureCode);
+        }
+
+        await using var verification = CreateContext();
+        var persistedCard = await verification.Set<CardAccount>().SingleAsync();
+        Assert.AreEqual(cardId, persistedCard.Id);
+        Assert.AreEqual("EUR", persistedCard.CurrencyCode);
+        Assert.AreEqual("Visa Platinum", persistedCard.Name);
+        Assert.AreEqual("4321", persistedCard.LastFour);
+        Assert.AreEqual(1, await verification.Set<CardAccount>().CountAsync());
+        Assert.AreEqual(3, await verification.Set<FinancialTransaction>().CountAsync());
+        Assert.AreEqual("anotação sintética", await verification.Set<TransactionAnnotation>()
+            .Select(value => value.Note).SingleAsync());
+        Assert.AreEqual(RecurrenceDecisionKind.Installment, await verification.Set<RecurrenceDecision>()
+            .Select(value => value.Kind).SingleAsync());
+        Assert.AreEqual(StartedAtUtc.AddMinutes(5), await verification.Set<FinancialConnection>()
+            .Select(value => value.LastSuccessfulImportAtUtc).SingleAsync());
+    }
+
     // Perda de acknowledgement após commit físico só retorna sucesso quando nova conexão confirma o estado completo.
     [TestMethod]
     public async Task LostCommitAcknowledgementIsVerifiedIndependentlyBeforeSuccess()
@@ -513,6 +625,11 @@ public sealed class PostgreSqlFinancialTransactionImportPromotionTests
         ReceivedCount: 1,
         ObservedFrom: new DateOnly(2026, 11, 18),
         ObservedTo: new DateOnly(2026, 11, 18));
+
+    // Cada movimento usa fatos sintéticos distintos para comprovar que a reconciliação mantém suas identidades.
+    private static PluggyTransactionData Transaction(string id) => new(
+        id, "synthetic-account", "description synthetic", 12.3456m,
+        "BRL", "2026-11-18", "DEBIT", "POSTED", "TARIFA");
 
     // Contexto independente usa exclusivamente o destino dedicado validado pela fixture PostgreSQL.
     private static FinoraDbContext CreateContext(params IInterceptor[] interceptors)
