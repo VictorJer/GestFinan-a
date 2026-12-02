@@ -19,7 +19,7 @@
 ## 4. Validação da mudança
 
 - [x] 4.1 Suíte frontend completa passou 28/28 arquivos e 361/361 testes; `npm run build` terminou com aviso não bloqueante de bundle inicial 507,72 kB (orçamento 500 kB, excedido em 7,72 kB); Prettier passou nos arquivos de implementação/teste e neste arquivo; `openspec validate sync-manual-local-validation --strict` passou. O check amplo sinalizou estilo Markdown nos documentos TDD/BACKLOG/spec aprovados; foram preservados sem reformatar em massa. Fixtures são somente evidência sintética, não de sincronização externa.
-- [x] 4.2 `git diff --check` passou; alterações permanecem na branch `feature/sync-manual-local-validation` e limitadas a documentação de rastreabilidade, frontend, testes e OpenSpec. Não há alterações em API/backend, persistência, broker ou configuração hospedada. O titular aceitou a implementação local; commits, push e PR estão autorizados e ainda serão realizados no encerramento. A validação operacional real continua pendente: não houve autenticação nem sincronização financeira, e nenhum estado de integração/publicação é inferido.
+- [x] 4.2 `git diff --check` passou; as alterações estão limitadas a documentação de rastreabilidade, frontend, testes e OpenSpec, sem mudanças em API/backend, persistência, broker ou configuração hospedada. O titular aceitou a implementação local. Commits `1dc091d` (implementação/testes) e `054ed46` (documentos/specs) foram enviados; PR #65 está aberto contra `main`. Na consulta ao head inicial `054ed46`, os três checks estavam em andamento, sem review/decisão; esta atualização documental cria novo head e requer nova consulta. A validação operacional real continua pendente: não houve autenticação nem sincronização financeira, merge ou deploy.
 
 ## Workflow follow-up
 
