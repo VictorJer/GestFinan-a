@@ -7,6 +7,7 @@ internal static class FinoraCors
 {
     internal const string PolicyName = "FinoraBrowserClients";
     internal const string SyncIntentPolicyName = "FinoraSyncIntentBrowserClients";
+    internal const string InvestmentMutationPolicyName = "FinoraInvestmentMutationBrowserClients";
 
     // A allowlist é validada antes da composição para que configuração inválida nunca amplie acesso silenciosamente.
     internal static IServiceCollection AddFinoraCors(this IServiceCollection services, IConfiguration configuration)
@@ -16,14 +17,15 @@ internal static class FinoraCors
         {
             options.AddPolicy(PolicyName, policy => ConfigurePolicy(policy, origins, includeIdempotencyKey: false));
             options.AddPolicy(SyncIntentPolicyName, policy => ConfigurePolicy(policy, origins, includeIdempotencyKey: true));
+            options.AddPolicy(InvestmentMutationPolicyName, policy => ConfigureInvestmentMutationPolicy(policy, origins));
         });
 
-        // O provider escolhe a política restrita pelo caminho/método sem criar um segundo ponto UseCors.
+        // O provider escolhe as políticas contextuais de sincronização ou carteira no mesmo UseCors.
         services.AddSingleton<ICorsPolicyProvider, FinoraCorsPolicyProvider>();
         return services;
     }
 
-    // Ambas as políticas compartilham origens e métodos; somente os dois POSTs de intenção recebem a chave extra.
+    // Política base e sincronização compartilham origens/métodos; somente a sincronização inclui Idempotency-Key.
     private static void ConfigurePolicy(CorsPolicyBuilder policy, string[] origins, bool includeIdempotencyKey)
     {
         if (origins.Length == 0) { return; }
@@ -35,6 +37,16 @@ internal static class FinoraCors
         policy.WithOrigins(origins)
             .WithMethods("GET", "POST", "PATCH")
             .WithHeaders(headers);
+    }
+
+    // A política de carteira preserva origem e cabeçalhos base, acrescentando PUT/DELETE apenas no despacho contextual.
+    private static void ConfigureInvestmentMutationPolicy(CorsPolicyBuilder policy, string[] origins)
+    {
+        if (origins.Length == 0) { return; }
+
+        policy.WithOrigins(origins)
+            .WithMethods("GET", "POST", "PATCH", "PUT", "DELETE")
+            .WithHeaders("Authorization", "Content-Type");
     }
 
     // A política adicional vale para POST efetivo ou seu preflight, sem aceitar prefixos ou métodos duplicados.
@@ -49,10 +61,34 @@ internal static class FinoraCors
             string.Equals(requestedMethods[0], HttpMethods.Post, StringComparison.OrdinalIgnoreCase);
     }
 
+    // Seleciona a política ampliada somente para mutação efetiva ou preflight exato de item da carteira.
+    internal static bool IsInvestmentMutationRequest(HttpRequest request)
+    {
+        if (!IsInvestmentItemPath(request.Path)) { return false; }
+        if (HttpMethods.IsPut(request.Method) || HttpMethods.IsDelete(request.Method)) { return true; }
+        if (!HttpMethods.IsOptions(request.Method)) { return false; }
+
+        var requestedMethods = request.Headers["Access-Control-Request-Method"];
+        return requestedMethods.Count == 1 &&
+            (string.Equals(requestedMethods[0], HttpMethods.Put, StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(requestedMethods[0], HttpMethods.Delete, StringComparison.OrdinalIgnoreCase));
+    }
+
     // A comparação de caminho completo impede que endpoints semelhantes herdem a exceção de cabeçalho.
     private static bool IsSyncIntentPath(PathString path) =>
         string.Equals(path.Value, "/api/connections/current/sync", StringComparison.OrdinalIgnoreCase) ||
         string.Equals(path.Value, "/api/connections/current/sync/on-entry", StringComparison.OrdinalIgnoreCase);
+
+    // Exige os quatro segmentos completos do endpoint sem tentar validar ou interpretar o identificador.
+    private static bool IsInvestmentItemPath(PathString path)
+    {
+        var segments = path.Value?.Split('/');
+        return segments is { Length: 4 } &&
+            segments[0].Length == 0 &&
+            string.Equals(segments[1], "api", StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(segments[2], "investments", StringComparison.OrdinalIgnoreCase) &&
+            segments[3].Length > 0;
+    }
 
     // Aceita somente origens HTTP(S) completas, sem wildcard, path, credenciais, query ou fragmento.
     private static string[] ReadOrigins(IConfiguration configuration)
