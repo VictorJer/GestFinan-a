@@ -1,4 +1,5 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { DOCUMENT } from '@angular/common';
 import { Component, inject, signal } from '@angular/core';
 import {
   AbstractControl,
@@ -8,9 +9,10 @@ import {
   ValidationErrors,
   Validators,
 } from '@angular/forms';
-import { Router, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { finalize } from 'rxjs';
 import { NORMALIZED_API_BASE_URL } from '../../api-base-url.token';
+import { MANUAL_ONLY_SYNC_MODE_PARAMETER, manualOnlyAuthTarget } from '../manual-only-sync-mode';
 import { LogoutService } from '../logout';
 import { SessionService } from '../session';
 
@@ -62,6 +64,8 @@ function loginFailureMessage(error: unknown): string {
 })
 export class LoginPage {
   private readonly http = inject(HttpClient);
+  private readonly document = inject(DOCUMENT);
+  private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly apiBase = inject(NORMALIZED_API_BASE_URL);
   private readonly logout = inject(LogoutService);
@@ -89,6 +93,16 @@ export class LoginPage {
     return this.form.controls.password;
   }
 
+  // Após autenticar, reconstrói /area com somente o opt-in local ainda válido para este host.
+  private authenticatedDestination(): string {
+    const hostname = this.document.location?.hostname ?? '';
+    return manualOnlyAuthTarget(
+      '/area',
+      hostname,
+      this.route.snapshot.queryParamMap.getAll(MANUAL_ONLY_SYNC_MODE_PARAMETER),
+    );
+  }
+
   // Bloqueia entradas inválidas e não envia senha transformada nem para uma origem inferida.
   submit(): void {
     if (this.isSubmitting()) {
@@ -102,7 +116,9 @@ export class LoginPage {
     }
 
     if (this.apiBase === null) {
-      this.message.set('O login está indisponível porque a API não está configurada neste ambiente.');
+      this.message.set(
+        'O login está indisponível porque a API não está configurada neste ambiente.',
+      );
       return;
     }
 
@@ -127,7 +143,7 @@ export class LoginPage {
           }
 
           this.logout.clearOutcome();
-          void this.router.navigateByUrl('/area');
+          void this.router.navigateByUrl(this.authenticatedDestination());
         },
         error: (error: unknown) => this.message.set(loginFailureMessage(error)),
       });

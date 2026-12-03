@@ -148,8 +148,9 @@ jobs:
       - frontend-validation
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: read
-      pull-requests: none
+      pull-requests: read
     steps:
       # O script lê os arquivos pela API Contents no SHA de merge, sem executar testes novamente.
       - name: Checkout candidate tree
@@ -164,10 +165,11 @@ jobs:
         with:
           node-version: 24
 
-      # A prova e as regras são obtidas read-only; este job não recebe token nem ID Render.
+      # Usa token somente leitura para evitar chamadas anônimas; não recebe credenciais Render.
       - name: Validate candidate evidence before approval
         run: node .github/scripts/hosted-release-gate.mjs --premerge-check
         env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_EVENT_NAME: ${{ github.event_name }}
           GITHUB_SHA: ${{ github.sha }}
@@ -200,8 +202,9 @@ jobs:
       - premerge-approval
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: read
-      pull-requests: none
+      pull-requests: read
     steps:
       # O código do PR somente é executado depois que render-production liberou o job anterior.
       - name: Checkout approved candidate tree
@@ -214,6 +217,7 @@ jobs:
       - name: Revalidate after pre-merge approval
         run: node .github/scripts/hosted-release-gate.mjs --post-approval-check
         env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_EVENT_NAME: ${{ github.event_name }}
           GITHUB_SHA: ${{ github.sha }}

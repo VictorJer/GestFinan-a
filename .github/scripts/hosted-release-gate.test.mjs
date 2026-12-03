@@ -174,7 +174,7 @@ test("usa somente o Environment e reviewer aprovados", () => {
   assert.equal(productionGateConstants.canAdminsBypass, false);
 });
 
-// Confirma que a proteção de branch continua apontando ao agregador `frontend` e não expõe segredos no gate PR.
+// Garante somente leitura no acesso REST e mantém credenciais Render fora dos gates de PR.
 test("workflow CI mantém frontend requerido e separa aprovação de revalidação", async () => {
   const workflow = await readFile(
     new URL("../workflows/ci.yml", import.meta.url),
@@ -203,8 +203,16 @@ test("workflow CI mantém frontend requerido e separa aprovação de revalidaç�
     "o job de aprovação precisa existir entre os dois gates",
   );
   assert.ok(revalidationJob, "a revalidação pós-aprovação precisa existir");
-  assert.doesNotMatch(evidenceJob, /GITHUB_TOKEN|RENDER_API_TOKEN/);
-  assert.doesNotMatch(revalidationJob, /GITHUB_TOKEN|RENDER_API_TOKEN/);
+  const readOnlyPermissions =
+    /permissions:\s+actions:\s+read\s+contents:\s+read\s+pull-requests:\s+read/;
+  const repositoryToken =
+    /GITHUB_TOKEN:\s*\$\{\{\s*secrets\.GITHUB_TOKEN\s*\}\}/;
+  assert.match(evidenceJob, readOnlyPermissions);
+  assert.match(revalidationJob, readOnlyPermissions);
+  assert.match(evidenceJob, repositoryToken);
+  assert.match(revalidationJob, repositoryToken);
+  assert.doesNotMatch(evidenceJob, /RENDER_API_TOKEN/);
+  assert.doesNotMatch(revalidationJob, /RENDER_API_TOKEN/);
   assert.doesNotMatch(
     approvalJob,
     /actions\/checkout|GITHUB_TOKEN|RENDER_API_TOKEN/,

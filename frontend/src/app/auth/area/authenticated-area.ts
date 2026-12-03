@@ -1,8 +1,14 @@
+import { DOCUMENT } from '@angular/common';
+import { ActivatedRoute } from '@angular/router';
 import { Component, computed, effect, inject, OnDestroy, OnInit } from '@angular/core';
 import { CardConnectionReadFailure, CardConnectionStateService } from './card-connection-state';
 import { SessionService } from '../session';
 import { SyncIntentCoordinator, SyncIntentMode } from './sync-intent-coordinator';
 import { SyncRunTracker } from './sync-run-tracker';
+import {
+  isManualOnlySyncModeEnabled,
+  MANUAL_ONLY_SYNC_MODE_PARAMETER,
+} from '../manual-only-sync-mode';
 
 // Inicializa leituras/avaliação apenas dentro da rota protegida e cancela acompanhamento ao sair da visão.
 @Component({
@@ -14,10 +20,13 @@ export class AuthenticatedAreaPage implements OnInit, OnDestroy {
   private readonly intentCoordinator = inject(SyncIntentCoordinator);
   private readonly syncRunTracker = inject(SyncRunTracker);
   private readonly session = inject(SessionService);
+  private readonly document = inject(DOCUMENT);
+  private readonly route = inject(ActivatedRoute);
 
   readonly cards = this.connectionState.cards;
   readonly connection = this.connectionState.connection;
   readonly tracking = this.syncRunTracker.state;
+  readonly manualOnlyMode = this.intentCoordinator.onEntrySuppressed;
   readonly updateMessage = computed(() => this.describeCurrentUpdate());
   readonly canRequestManual = computed(() => {
     const currentSession = this.session.currentSession();
@@ -43,7 +52,9 @@ export class AuthenticatedAreaPage implements OnInit, OnDestroy {
       const trackingStatus = this.syncRunTracker.state().status;
       const intent = [state.manual, state.onEntry].find(
         (attempt) =>
-          (attempt.status === 'accepted' || attempt.status === 'active' || attempt.status === 'tracking' ||
+          (attempt.status === 'accepted' ||
+            attempt.status === 'active' ||
+            attempt.status === 'tracking' ||
             (attempt.status === 'unconfirmed' && trackingStatus === 'idle')) &&
           attempt.syncRunId !== null,
       );
@@ -53,11 +64,23 @@ export class AuthenticatedAreaPage implements OnInit, OnDestroy {
     });
   }
 
-  // A rota protegida é a única origem de GETs financeiros e da intenção automática de entrada.
+  // Resolve o opt-in antes de qualquer POST e mantém as leituras existentes na entrada protegida.
   ngOnInit(): void {
+    this.enableLocalManualOnlyMode();
     this.connectionState.loadCards();
     this.connectionState.loadConnectionState();
     this.intentCoordinator.evaluateOnEntry();
+  }
+
+  // Registra a supressão somente quando host e valor único da URL satisfazem o contrato local.
+  private enableLocalManualOnlyMode(): void {
+    const hostname = this.document.location?.hostname ?? '';
+    const syncModeValues = this.route.snapshot.queryParamMap.getAll(
+      MANUAL_ONLY_SYNC_MODE_PARAMETER,
+    );
+    if (isManualOnlySyncModeEnabled(hostname, syncModeValues)) {
+      this.intentCoordinator.suppressOnEntryForCurrentGeneration();
+    }
   }
 
   // Ao sair, interrompe requests da tela sem alterar a execução persistida ou sua chave de replay.
@@ -232,12 +255,7 @@ export class AuthenticatedAreaPage implements OnInit, OnDestroy {
 
 // Bloqueia ações concorrentes enquanto uma intenção está em trânsito, aceita, ativa ou sem reconciliação.
 function blocksAnotherIntent(status: string): boolean {
-  return [
-    'submitting',
-    'accepted',
-    'active',
-    'indeterminate',
-    'tracking',
-    'unconfirmed',
-  ].includes(status);
+  return ['submitting', 'accepted', 'active', 'indeterminate', 'tracking', 'unconfirmed'].includes(
+    status,
+  );
 }

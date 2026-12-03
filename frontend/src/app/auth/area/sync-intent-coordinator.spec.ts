@@ -111,6 +111,62 @@ describe('Coordenador de intenção on-entry', () => {
     backend.expectNone((request) => request.method === 'POST');
   });
 
+  // A supressão é volátil na geração atual; GETs e pedido manual continuam independentes.
+  it('suprime on-entry sem bloquear GETs, avaliação repetida ou ação manual', () => {
+    startSession();
+    coordinator.suppressOnEntryForCurrentGeneration();
+
+    expect(coordinator.onEntrySuppressed()).toBe(true);
+    coordinator.evaluateOnEntry();
+    coordinator.evaluateOnEntry();
+    backend.expectNone(ON_ENTRY_URL);
+
+    connectionState.loadCards();
+    connectionState.loadConnectionState();
+    const cards = backend.expectOne(CARDS_URL);
+    const syncState = backend.expectOne(SYNC_STATE_URL);
+    expect(cards.request.method).toBe('GET');
+    expect(syncState.request.method).toBe('GET');
+    cards.flush([]);
+    syncState.flush({
+      updateNeeded: false,
+      reauthorizationRequired: false,
+      lastSuccessfulImportAtUtc: null,
+      sourceUpdatedAtUtc: null,
+      lastAttemptAtUtc: null,
+      nextAllowedAtUtc: null,
+      latestExecution: null,
+    });
+
+    coordinator.requestManual();
+    const manualRequest = expectManualRequest();
+    manualRequest.flush({ decision: 'not_required' });
+    coordinator.evaluateOnEntry();
+
+    expect(coordinator.state().onEntry.status).toBe('idle');
+    expect(coordinator.state().manual.status).toBe('not-required');
+    expect(coordinator.onEntrySuppressed()).toBe(true);
+    backend.expectNone(ON_ENTRY_URL);
+    backend.expectNone((request) => request.method === 'POST');
+  });
+
+  // A nova geração remove a supressão anterior e volta a aplicar o padrão automático.
+  it('limpa manual-only na troca de geração autenticada', () => {
+    startSession();
+    coordinator.suppressOnEntryForCurrentGeneration();
+    coordinator.evaluateOnEntry();
+    backend.expectNone(ON_ENTRY_URL);
+
+    startSession();
+    expect(coordinator.onEntrySuppressed()).toBe(false);
+    coordinator.evaluateOnEntry();
+    expectOnEntryRequest().flush({ decision: 'not_required' });
+
+    expect(coordinator.onEntrySuppressed()).toBe(false);
+    expect(coordinator.state().onEntry.status).toBe('not-required');
+    backend.expectNone((request) => request.method === 'POST');
+  });
+
   // A decisão de renovar acesso é exibível como estado fixo, sem propagar guidance do servidor.
   it('preserva a decisão de reautorização sem expor texto remoto', () => {
     startSession();
@@ -213,18 +269,29 @@ describe('Coordenador de intenção on-entry', () => {
 
   // Códigos 409/429/503 representam conflito, intervalo e incerteza; nenhum é apresentado como sucesso.
   it.each([
-    [409, { code: 'SYNC_RUN_ALREADY_ACTIVE', syncRunId: 'd446e873-2d5e-4c3a-a1f6-2a3c72a6c164' }, 'active'],
-    [429, { code: 'SYNC_RUN_MINIMUM_INTERVAL_ACTIVE', nextAllowedAtUtc: '2026-11-25T08:00:00Z' }, 'interval'],
+    [
+      409,
+      { code: 'SYNC_RUN_ALREADY_ACTIVE', syncRunId: 'd446e873-2d5e-4c3a-a1f6-2a3c72a6c164' },
+      'active',
+    ],
+    [
+      429,
+      { code: 'SYNC_RUN_MINIMUM_INTERVAL_ACTIVE', nextAllowedAtUtc: '2026-11-25T08:00:00Z' },
+      'interval',
+    ],
     [503, { code: 'ACCEPTANCE_RESULT_INDETERMINATE' }, 'indeterminate'],
-  ] as const)('não anuncia sucesso para resposta manual HTTP %s', (status, body, expectedStatus) => {
-    startSession();
-    coordinator.requestManual();
-    expectManualRequest().flush(body, { status, statusText: 'Synthetic failure' });
+  ] as const)(
+    'não anuncia sucesso para resposta manual HTTP %s',
+    (status, body, expectedStatus) => {
+      startSession();
+      coordinator.requestManual();
+      expectManualRequest().flush(body, { status, statusText: 'Synthetic failure' });
 
-    expect(coordinator.state().manual.status).toBe(expectedStatus);
-    expect(coordinator.state().manual.status).not.toBe('accepted');
-    expect(coordinator.state().manual.status).not.toBe('succeeded');
-  });
+      expect(coordinator.state().manual.status).toBe(expectedStatus);
+      expect(coordinator.state().manual.status).not.toBe('accepted');
+      expect(coordinator.state().manual.status).not.toBe('succeeded');
+    },
+  );
 
   // Uma entrada indeterminada bloqueia pedido manual independente até que a mesma intenção seja repetida.
   it('bloqueia pedido manual enquanto a avaliação de entrada aguarda reconciliação', () => {
