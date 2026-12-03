@@ -1,5 +1,8 @@
 using System.Net;
+using System.Net.Http.Headers;
 using Finora.Api.Cors;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -12,6 +15,7 @@ namespace Finora.Api.Tests;
 public sealed class CorsContractTests
 {
     private const string AllowedOrigin = "https://finora.example";
+    private const string InvestmentItemPath = "/api/investments/3df23856-73db-47bc-b392-f0f693bac359";
     private static readonly string[] SyncIntentPaths =
     [
         "/api/connections/current/sync",
@@ -60,6 +64,56 @@ public sealed class CorsContractTests
         }
     }
 
+    // Preflights de edição e exclusão mantêm os cabeçalhos base da allowlist e não passam pela autenticação Bearer.
+    [TestMethod]
+    public async Task InvestmentItemPreflightsGrantPutAndDeleteWithoutBearer()
+    {
+        await using var factory = new AuthenticationApiFactory(WithOrigins(AllowedOrigin));
+        using var client = factory.CreateClient();
+
+        foreach (var (method, headers, expectedHeaders) in new[]
+                 {
+                     ("PUT", "authorization,content-type", new[] { "authorization", "content-type" }),
+                     ("DELETE", "authorization", new[] { "authorization", "content-type" })
+                 })
+        {
+            using var response = await client.SendAsync(
+                Preflight(AllowedOrigin, method, headers, InvestmentItemPath));
+
+            Assert.AreEqual(HttpStatusCode.NoContent, response.StatusCode);
+            Assert.AreEqual(AllowedOrigin, response.Headers.GetValues("Access-Control-Allow-Origin").Single());
+            Assert.IsTrue(response.Headers.GetValues("Access-Control-Allow-Methods").Single()
+                .Split(',').Any(value => value.Trim().Equals(method, StringComparison.OrdinalIgnoreCase)));
+            CollectionAssert.AreEquivalent(expectedHeaders, ReadAllowedHeaders(response));
+            Assert.IsFalse(response.Headers.Contains("Access-Control-Allow-Credentials"));
+            Assert.IsFalse(response.Headers.Contains("WWW-Authenticate"));
+        }
+    }
+
+    // Rotas sem ID, com segmento adicional ou prefixo parecido permanecem na política CORS base.
+    [TestMethod]
+    public async Task InvestmentMutationMethodsAreNotGrantedOnNeighboringRoutes()
+    {
+        await using var factory = new AuthenticationApiFactory(WithOrigins(AllowedOrigin));
+        using var client = factory.CreateClient();
+
+        foreach (var path in new[]
+                 {
+                     "/api/investments",
+                     $"{InvestmentItemPath}/extra",
+                     "/api/investments-extra/3df23856-73db-47bc-b392-f0f693bac359"
+                 })
+        {
+            using var response = await client.SendAsync(Preflight(AllowedOrigin, "PUT", "authorization,content-type", path));
+
+            Assert.AreEqual(HttpStatusCode.NoContent, response.StatusCode);
+            Assert.AreEqual(AllowedOrigin, response.Headers.GetValues("Access-Control-Allow-Origin").Single());
+            Assert.IsFalse(response.Headers.GetValues("Access-Control-Allow-Methods")
+                .SelectMany(value => value.Split(','))
+                .Any(method => method.Trim().Equals("PUT", StringComparison.OrdinalIgnoreCase)));
+        }
+    }
+
     // Os dois POSTs contratados recebem a chave no preflight sem Bearer e sem ampliar outras permissões.
     [TestMethod]
     public async Task SyncIntentPreflightsGrantIdempotencyKeyOnlyForTheExactPostRoutes()
@@ -103,6 +157,23 @@ public sealed class CorsContractTests
         Assert.IsFalse(closed.Headers.Contains("Access-Control-Allow-Origin"));
     }
 
+    // PUT/DELETE na carteira não recebem CORS quando a origem não está listada ou a allowlist está vazia.
+    [TestMethod]
+    public async Task InvestmentItemPreflightRequiresAnExplicitlyConfiguredOrigin()
+    {
+        await using var configuredFactory = new AuthenticationApiFactory(WithOrigins(AllowedOrigin));
+        using var configuredClient = configuredFactory.CreateClient();
+        using var unlisted = await configuredClient.SendAsync(Preflight(
+            "https://attacker.example", "PUT", "authorization,content-type", InvestmentItemPath));
+        Assert.IsFalse(unlisted.Headers.Contains("Access-Control-Allow-Origin"));
+
+        await using var closedFactory = new AuthenticationApiFactory();
+        using var closedClient = closedFactory.CreateClient();
+        using var closed = await closedClient.SendAsync(Preflight(
+            AllowedOrigin, "DELETE", "authorization", InvestmentItemPath));
+        Assert.IsFalse(closed.Headers.Contains("Access-Control-Allow-Origin"));
+    }
+
     // A exceção admite somente cabeçalhos contratados e não transforma a política em AllowAnyHeader.
     [TestMethod]
     public async Task SyncIntentPreflightDoesNotGrantAnAdditionalUnknownHeader()
@@ -116,6 +187,25 @@ public sealed class CorsContractTests
         CollectionAssert.AreEquivalent(
             new[] { "authorization", "content-type", "idempotency-key" }, ReadAllowedHeaders(response));
         Assert.IsFalse(ReadAllowedHeaders(response).Contains("x-unapproved-header", StringComparer.OrdinalIgnoreCase));
+    }
+
+    // A carteira não admite cabeçalho arbitrário nem a chave reservada às intenções de sincronização.
+    [TestMethod]
+    public async Task InvestmentMutationPreflightDoesNotGrantUnknownOrIdempotencyHeaders()
+    {
+        await using var factory = new AuthenticationApiFactory(WithOrigins(AllowedOrigin));
+        using var client = factory.CreateClient();
+        using var unknownHeader = await client.SendAsync(Preflight(
+            AllowedOrigin, "PUT", "authorization,content-type,x-unapproved-header", InvestmentItemPath));
+        using var idempotencyHeader = await client.SendAsync(Preflight(
+            AllowedOrigin, "DELETE", "authorization,idempotency-key", InvestmentItemPath));
+
+        Assert.AreEqual(AllowedOrigin, unknownHeader.Headers.GetValues("Access-Control-Allow-Origin").Single());
+        Assert.IsFalse(ReadAllowedHeaders(unknownHeader)
+            .Contains("x-unapproved-header", StringComparer.OrdinalIgnoreCase));
+        Assert.AreEqual(AllowedOrigin, idempotencyHeader.Headers.GetValues("Access-Control-Allow-Origin").Single());
+        Assert.IsFalse(ReadAllowedHeaders(idempotencyHeader)
+            .Contains("idempotency-key", StringComparer.OrdinalIgnoreCase));
     }
 
     // Métodos não listados continuam negados mesmo quando o caminho coincide com uma intenção de sincronização.
@@ -191,6 +281,36 @@ public sealed class CorsContractTests
         Assert.AreEqual(AllowedOrigin, response.Headers.GetValues("Access-Control-Allow-Origin").Single());
         Assert.IsTrue(response.Headers.WwwAuthenticate.Any(value => value.Scheme == "Bearer"));
         Assert.AreEqual(0, factory.Services.GetRequiredService<AuthenticationProbeCounter>().Calls);
+    }
+
+    // Requisições efetivas com sessão inválida preservam challenge/CORS e não alcançam as actions de mutação.
+    [TestMethod]
+    public async Task EffectiveInvestmentMutationsWithInvalidSessionDoNotExecuteActions()
+    {
+        var actionProbe = new InvestmentActionExecutionProbe();
+        await using var factory = new AuthenticationApiFactory(
+            ConfigurationWithOrigins(AllowedOrigin),
+            configure: services => services.Configure<MvcOptions>(options =>
+                options.Filters.Add(new InvestmentActionExecutionFilter(actionProbe))));
+        using var client = factory.CreateClient();
+
+        foreach (var method in new[] { HttpMethod.Put, HttpMethod.Delete })
+        {
+            using var request = new HttpRequestMessage(method, InvestmentItemPath);
+            request.Headers.TryAddWithoutValidation("Origin", AllowedOrigin);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "invalid-token-sentinel");
+            if (method == HttpMethod.Put)
+            {
+                request.Content = new StringContent("{}", System.Text.Encoding.UTF8, "application/json");
+            }
+
+            using var response = await client.SendAsync(request);
+
+            await PostgreSqlBearerTests.AssertChallengeAsync(response);
+            AssertCorsOrigin(response);
+        }
+
+        Assert.AreEqual(0, actionProbe.Calls);
     }
 
     // CORS continua presente em respostas de falha sanitizadas produzidas depois de entrar no pipeline.
@@ -311,4 +431,22 @@ public sealed class CorsContractTests
                 .Where(header => header.Length > 0)
                 .ToArray()
             : [];
+
+    // O filtro registra a passagem pela action pipeline, provando que um challenge não despacha mutação.
+    private sealed class InvestmentActionExecutionProbe
+    {
+        private int _calls;
+        internal int Calls => Volatile.Read(ref _calls);
+        internal void Increment() => Interlocked.Increment(ref _calls);
+    }
+
+    private sealed class InvestmentActionExecutionFilter(InvestmentActionExecutionProbe probe) : IAsyncActionFilter
+    {
+        // Se a autenticação barrar no middleware, esta etapa não roda e nenhuma action pode enviar comando de escrita.
+        public async Task OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
+        {
+            probe.Increment();
+            await next();
+        }
+    }
 }
