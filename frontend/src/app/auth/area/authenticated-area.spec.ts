@@ -1,6 +1,7 @@
 import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { ActivatedRoute } from '@angular/router';
 import { vi } from 'vitest';
 import { API_BASE_URL } from '../../api-base-url.token';
 import { apiAuthInterceptor } from '../api-auth.interceptor';
@@ -19,12 +20,19 @@ const SYNC_RUN_URL = `${API_BASE}/api/sync-runs/${SYNC_RUN_ID}`;
 let backend: HttpTestingController;
 let fixture: ComponentFixture<AuthenticatedAreaPage> | undefined;
 let session: SessionService;
+let syncModeValues: readonly string[];
 
 // Inicializa a área protegida com interceptor real e transporte HTTP sintético para testar a fronteira da tela.
 function mountArea(): HTMLElement {
   fixture = TestBed.createComponent(AuthenticatedAreaPage);
   fixture.detectChanges();
   return fixture.nativeElement as HTMLElement;
+}
+
+// Injeta somente a query local reconhecida antes de criar a página, sem configurar navegação real.
+function mountManualOnlyArea(): HTMLElement {
+  syncModeValues = ['manual-only'];
+  return mountArea();
 }
 
 // Estado sintético deixa explícito que horários e cobertura desconhecidos não são completados localmente.
@@ -75,9 +83,20 @@ function flushInitialPage(
 // Cada cenário começa com uma geração de sessão artificial e termina sem requests pendentes não canceladas.
 describe('Área protegida de cartões e conexão', () => {
   beforeEach(() => {
+    syncModeValues = [];
     TestBed.configureTestingModule({
       imports: [AuthenticatedAreaPage],
       providers: [
+        {
+          provide: ActivatedRoute,
+          useValue: {
+            snapshot: {
+              queryParamMap: {
+                getAll: (key: string) => (key === 'syncMode' ? syncModeValues : []),
+              },
+            },
+          },
+        },
         { provide: API_BASE_URL, useValue: API_BASE },
         provideHttpClient(withInterceptors([apiAuthInterceptor])),
         provideHttpClientTesting(),
@@ -109,6 +128,7 @@ describe('Área protegida de cartões e conexão', () => {
 
     expect(root.textContent).toContain('Carregando cartões disponíveis');
     expect(root.textContent).toContain('Carregando estado da conexão');
+    expect(root.textContent).not.toContain('Modo de validação local ativo');
     expect(cards.request.method).toBe('GET');
     expect(syncState.request.method).toBe('GET');
     expect(onEntry.request.method).toBe('POST');
@@ -138,6 +158,55 @@ describe('Área protegida de cartões e conexão', () => {
       /R\$\s*[\d.,]+|saldo do mês|gasto total|limite disponível/i,
     );
     expect(root.querySelector('script, img, a[href*="transactions"]')).toBeNull();
+    backend.expectNone((request) => request.method === 'POST');
+  });
+
+  // Manual-only conserva GETs, envia uma única intenção manual e acompanha a mesma SyncRun por GET.
+  it('suprime on-entry e mantém a solicitação manual e seu acompanhamento', () => {
+    const root = mountManualOnlyArea();
+    const cards = backend.expectOne(CARDS_URL);
+    const syncState = backend.expectOne(SYNC_STATE_URL);
+    expect(cards.request.method).toBe('GET');
+    expect(syncState.request.method).toBe('GET');
+    backend.expectNone(ON_ENTRY_URL);
+    cards.flush([]);
+    syncState.flush(syncStateResponse());
+    fixture!.detectChanges();
+
+    const localNotice = root.querySelector('[role="status"][aria-live="polite"]');
+    const manualButton = Array.from(root.querySelectorAll('button')).find((button) =>
+      button.textContent?.includes('Atualizar dados disponíveis'),
+    ) as HTMLButtonElement;
+    expect(localNotice?.textContent).toContain('Modo de validação local ativo');
+    expect(manualButton.disabled).toBe(false);
+    manualButton.click();
+    fixture!.detectChanges();
+
+    const manualRequest = backend.expectOne(MANUAL_URL);
+    const idempotencyKey = manualRequest.request.headers.get('Idempotency-Key');
+    expect(manualRequest.request.method).toBe('POST');
+    expect(idempotencyKey).toMatch(/^[!-~]{1,128}$/);
+    fixture!.componentInstance.requestManualUpdate();
+    backend.expectNone(MANUAL_URL);
+
+    manualRequest.flush({ syncRunId: SYNC_RUN_ID }, { status: 202, statusText: 'Accepted' });
+    TestBed.tick();
+    fixture!.detectChanges();
+    const runRequest = backend.expectOne(SYNC_RUN_URL);
+    expect(runRequest.request.method).toBe('GET');
+    runRequest.flush({
+      syncRunId: SYNC_RUN_ID,
+      state: 'Running',
+      finishedAtUtc: null,
+      coverageState: 'Unknown',
+      failureCode: null,
+    });
+    fixture!.detectChanges();
+
+    expect(root.textContent).toContain('Solicitação aceita');
+    expect(root.textContent).toContain('Modo de validação local ativo');
+    expect(manualButton.disabled).toBe(true);
+    backend.expectNone(ON_ENTRY_URL);
     backend.expectNone((request) => request.method === 'POST');
   });
 

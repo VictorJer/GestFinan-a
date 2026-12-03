@@ -68,6 +68,7 @@ export class SyncIntentCoordinator {
   private readonly session = inject(SessionService);
   private readonly destroyRef = inject(DestroyRef);
   private readonly coordinatorState = signal(emptyCoordinatorState(null));
+  private readonly suppressedOnEntryGeneration = signal<number | null>(null);
   private readonly pendingRequests = new Map<SyncIntentMode, Subscription>();
   private activeGeneration: number | null = null;
   private onEntryIntent: PendingIntent | null = null;
@@ -75,6 +76,11 @@ export class SyncIntentCoordinator {
 
   // Oculta imediatamente intenções de outra sessão, inclusive antes da limpeza do efeito.
   readonly state = computed(() => this.stateForCurrentSession());
+  // Expõe a supressão local somente enquanto a geração autenticada que a aceitou continua ativa.
+  readonly onEntrySuppressed = computed(() => {
+    const generation = this.session.currentSession()?.generation ?? null;
+    return generation !== null && this.suppressedOnEntryGeneration() === generation;
+  });
 
   constructor() {
     // Uma nova geração limpa as chaves e cancela POSTs antigos sem afetar a sessão que veio depois.
@@ -92,6 +98,10 @@ export class SyncIntentCoordinator {
     }
 
     this.activateGeneration(activeSession.generation);
+    if (this.suppressedOnEntryGeneration() === activeSession.generation) {
+      return;
+    }
+
     if (this.onEntryIntent?.generation === activeSession.generation) {
       return;
     }
@@ -110,6 +120,17 @@ export class SyncIntentCoordinator {
     this.onEntryIntent = intent;
     this.updateAttempt('on-entry', { ...IDLE_ATTEMPT, status: 'submitting' });
     this.submit(intent);
+  }
+
+  // Desativa on-entry somente para a geração atual, sem persistir a escolha entre logins.
+  suppressOnEntryForCurrentGeneration(): void {
+    const activeSession = this.session.currentSession();
+    if (activeSession === null) {
+      return;
+    }
+
+    this.activateGeneration(activeSession.generation);
+    this.suppressedOnEntryGeneration.set(activeSession.generation);
   }
 
   // Cria pedido manual distinto, sem concorrer com aceite, execução ativa ou resultado incerto da sessão.
@@ -181,9 +202,10 @@ export class SyncIntentCoordinator {
 
   // Traduz apenas os resultados tipados da API para estado observável, sem repassar respostas brutas.
   private submit(intent: PendingIntent): void {
-    const request = (intent.mode === 'on-entry'
-      ? this.api.acceptOnEntry(intent.idempotencyKey)
-      : this.api.acceptManual(intent.idempotencyKey)
+    const request = (
+      intent.mode === 'on-entry'
+        ? this.api.acceptOnEntry(intent.idempotencyKey)
+        : this.api.acceptManual(intent.idempotencyKey)
     ).subscribe({
       next: (response) => {
         if (!this.isCurrentIntent(intent, response.generation)) {
@@ -224,6 +246,7 @@ export class SyncIntentCoordinator {
 
     this.cancelPendingRequests();
     this.activeGeneration = generation;
+    this.suppressedOnEntryGeneration.set(null);
     this.onEntryIntent = null;
     this.manualIntent = null;
     this.coordinatorState.set(emptyCoordinatorState(generation));
@@ -278,14 +301,9 @@ function stateFromResponse(response: SyncIntentResponse): SyncIntentAttemptState
 
 // Bloqueia nova intenção enquanto existe POST em trânsito, aceite ativo ou aceitação não reconciliada.
 function isUnresolvedAttempt(attempt: SyncIntentAttemptState): boolean {
-  return [
-    'submitting',
-    'accepted',
-    'active',
-    'indeterminate',
-    'tracking',
-    'unconfirmed',
-  ].includes(attempt.status);
+  return ['submitting', 'accepted', 'active', 'indeterminate', 'tracking', 'unconfirmed'].includes(
+    attempt.status,
+  );
 }
 
 // Só associa a conclusão ao ramo que contém o mesmo ID, preservando intenções de outra execução.

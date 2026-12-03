@@ -12,6 +12,18 @@
       importação.
     </p>
 
+    <!-- Explica a exceção local e mantém a alternativa manual identificável por leitores de tela. -->
+    @if (manualOnlyMode()) {
+      <p
+        class="mt-5 rounded-finora-control border border-finora-line bg-finora-bg px-4 py-3 text-sm leading-6"
+        role="status"
+        aria-live="polite"
+      >
+        Modo de validação local ativo: a avaliação automática de entrada está desativada. Use
+        “Atualizar dados disponíveis” para enviar uma solicitação manual.
+      </p>
+    }
+
     @if (updateMessage(); as message) {
       <p
         class="mt-6 rounded-finora-control border border-finora-line bg-finora-bg px-4 py-3 text-sm leading-6"
@@ -115,6 +127,7 @@
     @if (cards().snapshot; as cardList) {
       @if (cardList.length > 0) {
         <ul class="grid gap-3 sm:grid-cols-2">
+          <!-- O índice cria IDs acessíveis distintos para cada cartão sem expor sua identidade persistida. -->
           @for (card of cardList; track card.id; let cardIndex = $index) {
             <li
               class="finora-card-illustration min-w-0 rounded-finora-panel p-5 text-white shadow-sm sm:p-6"

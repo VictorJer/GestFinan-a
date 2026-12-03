@@ -162,8 +162,215 @@ describe('Rotas da sessão no navegador', () => {
 
     expect(TestBed.inject(Router).url).toBe('/login');
     expect(harness.routeNativeElement?.textContent).toContain('Entrar no Finora');
-    expect(harness.routeNativeElement?.textContent).not.toContain('Nenhum cartão nos dados persistidos');
+    expect(harness.routeNativeElement?.textContent).not.toContain(
+      'Nenhum cartão nos dados persistidos',
+    );
     backend.expectNone(() => true);
+  });
+
+  // A guarda conserva o opt-in validado, descarta a query alheia e o login o leva de volta à área.
+  it('preserva somente manual-only ao redirecionar rota protegida para login', async () => {
+    const harness = await RouterTestingHarness.create();
+    await harness.navigateByUrl('/area?syncMode=manual-only&discard=unrelated', LoginPage);
+
+    expect(TestBed.inject(Router).url).toBe('/login?syncMode=manual-only');
+    const login = harness.routeDebugElement?.componentInstance as LoginPage;
+    login.emailControl.setValue('member@example.test');
+    login.passwordControl.setValue('synthetic-login-password');
+    login.submit();
+
+    const loginRequest = backend.expectOne(`${API_BASE}/api/auth/login`);
+    expect(loginRequest.request.body).toEqual({
+      email: 'member@example.test',
+      password: 'synthetic-login-password',
+    });
+    loginRequest.flush({
+      accessToken: 'synthetic-manual-only-token',
+      tokenType: 'Bearer',
+      expiresIn: 1800,
+      expiresAtUtc: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
+    });
+    await harness.fixture.whenStable();
+
+    expect(TestBed.inject(Router).url).toBe('/area?syncMode=manual-only');
+    backend.expectOne(`${API_BASE}/api/cards`).flush([]);
+    backend.expectOne(`${API_BASE}/api/connections/current/sync-state`).flush({
+      updateNeeded: false,
+      reauthorizationRequired: false,
+      lastSuccessfulImportAtUtc: null,
+      sourceUpdatedAtUtc: null,
+      lastAttemptAtUtc: null,
+      nextAllowedAtUtc: null,
+      latestExecution: null,
+    });
+    harness.fixture.detectChanges();
+
+    const localNotice = harness.routeNativeElement?.querySelector(
+      '[role="status"][aria-live="polite"]',
+    );
+    const manualButton = harness.routeNativeElement?.querySelector('button');
+    expect(localNotice?.textContent).toContain('Modo de validação local ativo');
+    expect(manualButton?.disabled).toBe(false);
+    expect(manualButton?.textContent).toContain('Atualizar dados disponíveis');
+    backend.expectNone((request) => request.method === 'POST');
+  });
+
+  // Login aberto diretamente também aceita o opt-in local e não propaga parâmetros arbitrários.
+  it('recria a URL de /area com somente manual-only após login direto', async () => {
+    const harness = await RouterTestingHarness.create();
+    await harness.navigateByUrl('/login?syncMode=manual-only&discard=unrelated', LoginPage);
+    const login = harness.routeDebugElement?.componentInstance as LoginPage;
+    login.emailControl.setValue('member@example.test');
+    login.passwordControl.setValue('synthetic-login-password');
+    login.submit();
+
+    const loginRequest = backend.expectOne(`${API_BASE}/api/auth/login`);
+    loginRequest.flush({
+      accessToken: 'synthetic-manual-only-token',
+      tokenType: 'Bearer',
+      expiresIn: 1800,
+      expiresAtUtc: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
+    });
+    await harness.fixture.whenStable();
+
+    expect(TestBed.inject(Router).url).toBe('/area?syncMode=manual-only');
+    backend.expectOne(`${API_BASE}/api/cards`).flush([]);
+    backend.expectOne(`${API_BASE}/api/connections/current/sync-state`).flush({
+      updateNeeded: false,
+      reauthorizationRequired: false,
+      lastSuccessfulImportAtUtc: null,
+      sourceUpdatedAtUtc: null,
+      lastAttemptAtUtc: null,
+      nextAllowedAtUtc: null,
+      latestExecution: null,
+    });
+    harness.fixture.detectChanges();
+
+    expect(
+      harness.routeNativeElement?.querySelector('[role="status"][aria-live="polite"]')?.textContent,
+    ).toContain('Modo de validação local ativo');
+    backend.expectNone((request) => request.method === 'POST');
+  });
+
+  // O login sem opt-in conserva o comportamento padrão e reentradas não repetem a avaliação da geração.
+  it('envia uma avaliação automática após login padrão e não duplica ao reabrir /area', async () => {
+    const harness = await RouterTestingHarness.create();
+    await harness.navigateByUrl('/area', LoginPage);
+
+    expect(TestBed.inject(Router).url).toBe('/login');
+    backend.expectNone(() => true);
+    const login = harness.routeDebugElement?.componentInstance as LoginPage;
+    login.emailControl.setValue('member@example.test');
+    login.passwordControl.setValue('synthetic-login-password');
+    login.submit();
+
+    backend.expectOne(`${API_BASE}/api/auth/login`).flush({
+      accessToken: 'synthetic-default-login-token',
+      tokenType: 'Bearer',
+      expiresIn: 1800,
+      expiresAtUtc: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
+    });
+    await harness.fixture.whenStable();
+
+    expect(TestBed.inject(Router).url).toBe('/area');
+    const cards = backend.expectOne(`${API_BASE}/api/cards`);
+    const syncState = backend.expectOne(`${API_BASE}/api/connections/current/sync-state`);
+    const onEntry = backend.expectOne(`${API_BASE}/api/connections/current/sync/on-entry`);
+    expect(cards.request.method).toBe('GET');
+    expect(syncState.request.method).toBe('GET');
+    expect(onEntry.request.method).toBe('POST');
+    cards.flush([]);
+    syncState.flush({
+      updateNeeded: false,
+      reauthorizationRequired: false,
+      lastSuccessfulImportAtUtc: null,
+      sourceUpdatedAtUtc: null,
+      lastAttemptAtUtc: null,
+      nextAllowedAtUtc: null,
+      latestExecution: null,
+    });
+    onEntry.flush({ decision: 'not_required' });
+
+    await harness.navigateByUrl('/area/visao', DashboardOverviewPage);
+    backend.expectOne(`${API_BASE}/api/dashboard`).flush(emptyDashboardSummary());
+    await harness.navigateByUrl('/area', AuthenticatedAreaPage);
+    backend.expectOne(`${API_BASE}/api/cards`).flush([]);
+    backend.expectOne(`${API_BASE}/api/connections/current/sync-state`).flush({
+      updateNeeded: false,
+      reauthorizationRequired: false,
+      lastSuccessfulImportAtUtc: null,
+      sourceUpdatedAtUtc: null,
+      lastAttemptAtUtc: null,
+      nextAllowedAtUtc: null,
+      latestExecution: null,
+    });
+
+    backend.expectNone((request) => request.method === 'POST');
+    backend.expectNone(() => true);
+  });
+
+  // Em manual-only, as leituras seguem ativas e um clique envia só o POST manual, inclusive após reentrada.
+  it('preserva GETs, permite uma solicitação manual e mantém a supressão ao reabrir /area', async () => {
+    startSession();
+    const harness = await RouterTestingHarness.create();
+    await harness.navigateByUrl('/area?syncMode=manual-only', AuthenticatedAreaPage);
+
+    const cards = backend.expectOne(`${API_BASE}/api/cards`);
+    const syncState = backend.expectOne(`${API_BASE}/api/connections/current/sync-state`);
+    expect(cards.request.method).toBe('GET');
+    expect(syncState.request.method).toBe('GET');
+    cards.flush([]);
+    syncState.flush({
+      updateNeeded: false,
+      reauthorizationRequired: false,
+      lastSuccessfulImportAtUtc: null,
+      sourceUpdatedAtUtc: null,
+      lastAttemptAtUtc: null,
+      nextAllowedAtUtc: null,
+      latestExecution: null,
+    });
+    harness.fixture.detectChanges();
+
+    const manualButton = harness.routeNativeElement?.querySelector('button');
+    expect(manualButton?.disabled).toBe(false);
+    expect(
+      harness.routeNativeElement?.querySelector('[role="status"][aria-live="polite"]')?.textContent,
+    ).toContain('Modo de validação local ativo');
+    backend.expectNone(`${API_BASE}/api/connections/current/sync/on-entry`);
+
+    manualButton?.click();
+    harness.fixture.detectChanges();
+    const manualRequest = backend.expectOne(`${API_BASE}/api/connections/current/sync`);
+    expect(manualRequest.request.method).toBe('POST');
+    expect(manualRequest.request.headers.get('Idempotency-Key')).toMatch(/^[!-~]{1,128}$/);
+    expect(manualButton?.disabled).toBe(true);
+    manualRequest.flush({ decision: 'not_required' });
+    backend.expectNone((request) => request.method === 'POST');
+
+    await harness.navigateByUrl('/area/visao', DashboardOverviewPage);
+    backend.expectOne(`${API_BASE}/api/dashboard`).flush(emptyDashboardSummary());
+    await harness.navigateByUrl('/area', AuthenticatedAreaPage);
+
+    const cardsOnReentry = backend.expectOne(`${API_BASE}/api/cards`);
+    const syncStateOnReentry = backend.expectOne(`${API_BASE}/api/connections/current/sync-state`);
+    expect(cardsOnReentry.request.method).toBe('GET');
+    expect(syncStateOnReentry.request.method).toBe('GET');
+    cardsOnReentry.flush([]);
+    syncStateOnReentry.flush({
+      updateNeeded: false,
+      reauthorizationRequired: false,
+      lastSuccessfulImportAtUtc: null,
+      sourceUpdatedAtUtc: null,
+      lastAttemptAtUtc: null,
+      nextAllowedAtUtc: null,
+      latestExecution: null,
+    });
+    harness.fixture.detectChanges();
+
+    expect(
+      harness.routeNativeElement?.querySelector('[role="status"][aria-live="polite"]')?.textContent,
+    ).toContain('Modo de validação local ativo');
+    backend.expectNone((request) => request.method === 'POST');
   });
 
   // O destino de movimentos também exige sessão local e não consulta dados antes do login.

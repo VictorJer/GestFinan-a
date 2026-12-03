@@ -109,20 +109,39 @@ A visão SHALL apresentar separadamente o último sucesso completo no Finora, a 
 - **THEN** a tela informa a condição sem mostrar conexão fictícia, não apaga histórico já exibido por uma falha transitória e oferece ação de nova leitura quando cabível
 
 ### Requirement: Uma avaliação automática por entrada autenticada
-Uma entrada autenticada SHALL enviar uma intenção explícita de avaliação ao servidor uma vez por sessão de login, sem depender de relógio local para decidir antiguidade. Reabrir a visão, consultar estado ou navegar SHALL não criar outra intenção automática; uma nova sessão autenticada pode iniciar nova avaliação.
+Uma entrada autenticada SHALL enviar a intenção explícita de avaliação ao servidor uma vez por sessão de login, sem depender de relógio local, por padrão. A única exceção SHALL ser o opt-in `syncMode=manual-only` em loopback (`localhost`, `127.0.0.1` ou `::1`): para a geração autenticada atual, SHALL suprimir `on-entry`, inclusive em reentradas, mantendo as leituras GET e a ação manual. O servidor continua decidindo elegibilidade e antiguidade.
 
 #### Scenario: Login e entrada na área protegida
-- **WHEN** o titular conclui login e entra na área autenticada
-- **THEN** a aplicação solicita a avaliação de entrada uma vez e exibe a decisão do servidor, sujeita à política de execução ativa e intervalo mínimo
+- **WHEN** o titular conclui login e entra na área autenticada sem o modo local válido
+- **THEN** a aplicação solicita uma avaliação de entrada uma vez e exibe a decisão do servidor, sujeita à política de execução ativa e intervalo mínimo
 
 #### Scenario: Navegação repetida
-- **GIVEN** a avaliação já foi enviada na sessão atual
-- **WHEN** o titular sai da visão e volta, consulta o estado ou navega entre páginas
+- **GIVEN** a avaliação automática já foi enviada na sessão atual
+- **WHEN** o titular sai da visão, volta, consulta estado ou navega entre páginas
 - **THEN** nenhuma nova intenção automática é enviada por essas leituras ou navegações
 
 #### Scenario: Atualização dispensada ou reautorização exigida
-- **WHEN** a avaliação retorna `not_required` ou `reauthorization_required`
+- **WHEN** a avaliação automática retorna `not_required` ou `reauthorization_required`
 - **THEN** a tela informa respectivamente que não há atualização automática necessária ou que é preciso renovar acesso no provedor, sem afirmar nova importação ou repetir automaticamente a solicitação
+
+#### Scenario: Entrada em modo manual-only no loopback
+- **GIVEN** o titular autenticado abre `/area?syncMode=manual-only` em `localhost`, `127.0.0.1` ou `::1`
+- **WHEN** a área protegida é inicializada
+- **THEN** as leituras GET continuam, a interface identifica o modo de validação local, nenhuma intenção `on-entry` é enviada e a ação manual permanece disponível
+
+#### Scenario: Reentrada protegida na mesma geração manual-only
+- **GIVEN** o modo manual-only foi aceito para a geração autenticada atual
+- **WHEN** o titular sai de `/area` e volta durante essa mesma geração
+- **THEN** nenhuma intenção automática é enviada, mesmo que a navegação não carregue novamente o parâmetro na URL
+
+#### Scenario: Modo ausente, inválido ou fora do loopback
+- **WHEN** `syncMode` está ausente, não é exatamente `manual-only`, aparece duplicado ou a origem do navegador não é um host loopback permitido
+- **THEN** o modo manual-only não é ativado e a avaliação automática padrão permanece inalterada
+
+#### Scenario: Redirecionamento de visitante preserva somente o opt-in local
+- **GIVEN** um visitante sem sessão abre `/area?syncMode=manual-only` em um host loopback e conclui o login
+- **WHEN** a guarda redireciona ao login e a autenticação é concluída
+- **THEN** somente o parâmetro reconhecido `syncMode=manual-only` é mantido até `/area`, ativando o modo local sem transportar outros parâmetros da URL
 
 ### Requirement: Pedido manual único e tratamento de bloqueios
 O titular SHALL poder pedir uma atualização manual com intenção diferente da entrada, sujeito à decisão do servidor. A tela SHALL evitar pedidos concorrentes pelo botão, explicar execução ativa ou intervalo mínimo quando conhecidos e não tratar bloqueio, falta de permissão ou falha de rede como sucesso.
