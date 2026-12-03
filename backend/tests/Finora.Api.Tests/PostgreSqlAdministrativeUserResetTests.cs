@@ -38,20 +38,15 @@ public sealed class PostgreSqlAdministrativeUserResetTests
     private DisposablePostgresMigrationFixture? _fixture;
     private ServiceProvider? _serviceProvider;
 
-    // Aplica explicitamente o schema com AuthSessions e compõe Identity mais o provider efêmero do reset.
+    // Aplica a cadeia vigente, incluindo AuthSessions, e compõe Identity com o provider efêmero do reset.
     [TestInitialize]
     public async Task InitializeAsync()
     {
         _fixture = DisposablePostgresMigrationFixture.CreateValidated();
         await _fixture.ResetToEmptySchemaAsync();
-        await _fixture.Context.Database.MigrateAsync(PostgreSqlAuthenticationSessionTests.MigrationId);
+        await _fixture.Context.Database.MigrateAsync();
         CollectionAssert.AreEqual(
-            new[]
-            {
-                PostgreSqlPersistenceTests.SmokeMigrationId,
-                PostgreSqlPersistenceTests.CoreMigrationId,
-                PostgreSqlAuthenticationSessionTests.MigrationId
-            },
+            _fixture.Context.Database.GetMigrations().ToArray(),
             (await _fixture.Context.Database.GetAppliedMigrationsAsync()).ToArray());
 
         var connectionString = DisposablePostgresTestConfiguration.ReadRequired().ConnectionString;

@@ -234,21 +234,32 @@ public sealed class FinancialTransactionImportPromoter(FinoraDbContext dbContext
                 .ToListAsync(cancellationToken);
             var cardsByExternalId = cards.ToDictionary(card => card.ExternalId, StringComparer.Ordinal);
             // Identificação só acompanha a mesma conta externa; campos ausentes preservam o último valor confirmado.
+            var observationId = Guid.NewGuid();
             foreach (var sourceAccount in snapshot.Accounts)
             {
+                CardAccount card;
                 if (cardsByExternalId.TryGetValue(sourceAccount.ExternalId, out var existingCard))
                 {
                     existingCard.UpdateSourceDetails(
                         sourceAccount.CurrencyCode, sourceAccount.Name, sourceAccount.LastFour);
+                    card = existingCard;
                 }
                 else
                 {
-                    var newCard = CardAccount.Create(
+                    card = CardAccount.Create(
                         Guid.NewGuid(), connection.UserId, connection.Id, sourceAccount.ExternalId,
                         sourceAccount.CurrencyCode, sourceAccount.Name, sourceAccount.LastFour);
-                    dbContext.Set<CardAccount>().Add(newCard);
-                    cardsByExternalId.Add(sourceAccount.ExternalId, newCard);
+                    dbContext.Set<CardAccount>().Add(card);
+                    cardsByExternalId.Add(sourceAccount.ExternalId, card);
                 }
+
+                // A mesma identidade/horário da promoção acompanha só os limites recebidos; omissões não reconfirmam nada.
+                card.ConfirmCreditLimits(
+                    sourceAccount.TotalCreditLimit,
+                    sourceAccount.AvailableCreditLimit,
+                    sourceAccount.CurrencyCode,
+                    finishedAtUtc,
+                    observationId);
             }
 
             // Reconcile por cartão e ID externo; anotações permanecem em tabela separada e não são tocadas.

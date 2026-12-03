@@ -27,7 +27,7 @@ public sealed class PostgreSqlFinancialAnnotationUpdateTests
     {
         await using var fixture = DisposablePostgresMigrationFixture.CreateValidated();
         await fixture.ResetToEmptySchemaAsync();
-        await fixture.Context.Database.MigrateAsync(PostgreSqlPersistenceTests.CoreMigrationId);
+        await fixture.Context.Database.MigrateAsync();
         await SeedInitialGraphAsync(fixture.Context);
 
         var updatedFacts = CreateFacts(

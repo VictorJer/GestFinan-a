@@ -136,7 +136,7 @@ public sealed class PostgreSqlAuthenticationSessionTests
         return user;
     }
 
-    // Compõe um grafo financeiro representativo pelas fábricas reais, sem payload externo ou dados pessoais.
+    // Preserva a migration incremental: o cartão legado é inserido somente com as colunas existentes no schema-base.
     private static async Task SeedGraphAsync(FinoraDbContext context, Guid userId)
     {
         var connectionId = Guid.NewGuid();
@@ -144,8 +144,15 @@ public sealed class PostgreSqlAuthenticationSessionTests
         var categoryId = Guid.NewGuid();
         var transactionId = Guid.NewGuid();
         context.Add(FinancialConnection.Create(connectionId, userId, "pluggy", "session-migration-item"));
-        context.Add(CardAccount.Create(cardId, userId, connectionId, "session-migration-card", "BRL"));
         context.Add(Category.Create(categoryId, userId, false, "Sintética", "sintetica"));
+        await context.SaveChangesAsync();
+
+        // SQL parametrizado não referencia as seis colunas ainda inexistentes antes da migration de limites.
+        await context.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO "CardAccount" ("Id", "UserId", "ConnectionId", "ExternalId", "CurrencyCode")
+            VALUES ({cardId}, {userId}, {connectionId}, {"session-migration-card"}, {"BRL"})
+            """);
+
         var date = new DateOnly(2026, 11, 18);
         var facts = new TransactionFacts("session-migration-movement", "session-migration-card", "sintético",
             12.3456m, "BRL", "2026-11-18", "DEBIT", "POSTED", "TARIFA");

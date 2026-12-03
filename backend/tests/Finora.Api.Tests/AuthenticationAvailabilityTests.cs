@@ -252,6 +252,34 @@ public sealed class AuthenticationAvailabilityTests
 
         CollectionAssert.AreEquivalent(new[] { "200", "400", "401", "404", "409", "429", "500", "503" },
             cardsResponses.EnumerateObject().Select(property => property.Name).ToArray());
+        // O contrato documenta os novos valores textuais e não autoriza identidades internas de coleta.
+        var cardsResponseSchema = ResolveSchema(document.RootElement,
+            cardsResponses.GetProperty("200").GetProperty("content").GetProperty("application/json")
+                .GetProperty("schema"));
+        var cardResponseSchema = ResolveSchema(document.RootElement, cardsResponseSchema.GetProperty("items"));
+        CollectionAssert.AreEquivalent(new[]
+        {
+            "id", "name", "lastFour", "currencyCode",
+            "totalCreditLimit", "totalCreditLimitCurrencyCode", "totalCreditLimitConfirmedAtUtc",
+            "availableCreditLimit", "availableCreditLimitCurrencyCode", "availableCreditLimitConfirmedAtUtc",
+            "committedLimitPercent", "committedLimitPercentRange", "committedLimitConfirmedAtUtc"
+        }, cardResponseSchema.GetProperty("properties").EnumerateObject()
+            .Select(property => property.Name).ToArray());
+        foreach (var amountName in new[] { "totalCreditLimit", "availableCreditLimit", "committedLimitPercent" })
+        {
+            var amountSchema = cardResponseSchema.GetProperty("properties").GetProperty(amountName);
+            var amountTypes = amountSchema.GetProperty("type");
+            Assert.IsTrue(amountTypes.ValueKind == JsonValueKind.String
+                ? amountTypes.GetString() == "string"
+                : amountTypes.ValueKind == JsonValueKind.Array
+                    && amountTypes.EnumerateArray().Any(value => value.GetString() == "string"));
+            Assert.IsFalse(string.IsNullOrWhiteSpace(amountSchema.GetProperty("pattern").GetString()));
+        }
+        Assert.IsFalse(cardResponseSchema.GetProperty("properties").EnumerateObject()
+            .Any(property => property.Name.Contains("Observation", StringComparison.OrdinalIgnoreCase)
+                || property.Name.Contains("External", StringComparison.OrdinalIgnoreCase)));
+        StringAssert.Contains(ReadOpenApiText(document.RootElement.GetProperty("paths").GetProperty("/api/cards")
+            .GetProperty("get").GetProperty("description")), "não inicia sincronização");
         // OpenAPI descreve filtros opcionais, erros e formato paginado sem depender de banco configurado.
         var transactions = document.RootElement.GetProperty("paths").GetProperty("/api/transactions").GetProperty("get");
         CollectionAssert.AreEquivalent(new[] { "200", "400", "401", "404", "409", "429", "500", "503" },
@@ -361,6 +389,16 @@ public sealed class AuthenticationAvailabilityTests
 
         return schema;
     }
+
+    // O OpenAPI 3.1 pode representar description como string ou segmentos de texto organizados em array.
+    private static string ReadOpenApiText(JsonElement value) => value.ValueKind switch
+    {
+        JsonValueKind.String => value.GetString() ?? string.Empty,
+        JsonValueKind.Array => string.Join(" ", value.EnumerateArray()
+            .Where(part => part.ValueKind == JsonValueKind.String)
+            .Select(part => part.GetString())),
+        _ => string.Empty
+    };
 
     // A política fallback protege rotas HTTP sem atributo explícito e mantém os endpoints anônimos existentes.
     [TestMethod]

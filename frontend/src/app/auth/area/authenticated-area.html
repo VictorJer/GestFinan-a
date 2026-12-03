@@ -127,12 +127,13 @@
     @if (cards().snapshot; as cardList) {
       @if (cardList.length > 0) {
         <ul class="grid gap-3 sm:grid-cols-2">
-          @for (card of cardList; track card.id) {
+          <!-- O índice cria IDs acessíveis distintos para cada cartão sem expor sua identidade persistida. -->
+          @for (card of cardList; track card.id; let cardIndex = $index) {
             <li
               class="finora-card-illustration min-w-0 rounded-finora-panel p-5 text-white shadow-sm sm:p-6"
             >
               <p class="mb-6 text-xs font-semibold uppercase tracking-wide text-white/80">Cartão</p>
-              <p class="break-words text-base font-semibold">
+              <p [id]="'card-name-' + cardIndex" class="break-words text-base font-semibold">
                 {{ card.name?.trim() || 'Nome não disponível' }}
               </p>
               <dl class="mt-4 grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
@@ -144,7 +145,90 @@
                   <dt class="text-white/80">Moeda informada</dt>
                   <dd class="mt-1 font-medium">{{ card.currencyCode }}</dd>
                 </div>
+                <div>
+                  <dt class="text-white/80">Limite total informado</dt>
+                  <dd class="mt-1 font-medium">
+                    {{
+                      formatCreditLimit(card.totalCreditLimit, card.totalCreditLimitCurrencyCode)
+                    }}
+                  </dd>
+                  @if (card.totalCreditLimit !== null) {
+                    <dd class="mt-1 text-xs text-white/80">
+                      Confirmado em
+                      {{
+                        formatTimestamp(
+                          card.totalCreditLimitConfirmedAtUtc,
+                          'Confirmação não disponível'
+                        )
+                      }}
+                    </dd>
+                  }
+                </div>
+                <div>
+                  <dt class="text-white/80">Limite disponível informado</dt>
+                  <dd class="mt-1 font-medium">
+                    {{
+                      formatCreditLimit(
+                        card.availableCreditLimit,
+                        card.availableCreditLimitCurrencyCode
+                      )
+                    }}
+                  </dd>
+                  @if (card.availableCreditLimit !== null) {
+                    <dd class="mt-1 text-xs text-white/80">
+                      Confirmado em
+                      {{
+                        formatTimestamp(
+                          card.availableCreditLimitConfirmedAtUtc,
+                          'Confirmação não disponível'
+                        )
+                      }}
+                    </dd>
+                  }
+                </div>
               </dl>
+
+              <!-- O texto acessível é a fonte do resultado; o meter nativo comunica apenas a faixa visual limitada. -->
+              <section
+                class="mt-5 border-t border-white/25 pt-4"
+                [attr.aria-labelledby]="'committed-limit-title-' + cardIndex"
+              >
+                <h3 [id]="'committed-limit-title-' + cardIndex" class="text-sm font-semibold">
+                  Percentual do limite comprometido — cálculo baseado nos limites informados
+                </h3>
+                @if (card.committedLimitPercent !== null) {
+                  <p
+                    class="mt-2 text-lg font-semibold"
+                    [attr.aria-label]="committedLimitPercentLabel(card)"
+                  >
+                    {{ committedLimitPercentLabel(card) }}
+                  </p>
+                  <p
+                    [id]="'committed-limit-description-' + cardIndex"
+                    class="mt-1 text-xs leading-5 text-white/85"
+                  >
+                    {{ committedLimitAccessibleDescription(card) }}
+                  </p>
+                  <meter
+                    class="finora-credit-limit-meter mt-3 block h-3 w-full"
+                    min="0"
+                    max="100"
+                    [value]="visualMeterValue(card.committedLimitPercent)"
+                    [attr.aria-labelledby]="
+                      'card-name-' + cardIndex + ' committed-limit-title-' + cardIndex
+                    "
+                    [attr.aria-describedby]="'committed-limit-description-' + cardIndex"
+                    [attr.aria-valuetext]="committedLimitPercentLabel(card)"
+                  >
+                    {{ committedLimitPercentLabel(card) }}
+                  </meter>
+                } @else {
+                  <p class="mt-2 text-sm font-semibold">Percentual indisponível</p>
+                  <p class="mt-1 text-xs leading-5 text-white/85">
+                    {{ committedLimitExplanation(card) }}
+                  </p>
+                }
+              </section>
             </li>
           }
         </ul>

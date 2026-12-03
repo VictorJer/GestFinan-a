@@ -1,5 +1,4 @@
 import { Routes } from '@angular/router';
-import { AuthenticatedAreaPage } from './auth/area/authenticated-area';
 import { authenticatedSessionGuard } from './auth/authenticated-session.guard';
 import { TransactionListPage } from './auth/area/transaction-list-page';
 import { DashboardOverviewPage } from './auth/area/dashboard-overview-page';
@@ -22,7 +21,9 @@ export const routes: Routes = [
   },
   {
     path: 'area',
-    component: AuthenticatedAreaPage,
+    // A área autenticada carrega sob demanda para manter a página pública dentro do orçamento inicial do bundle.
+    loadComponent: () =>
+      import('./auth/area/authenticated-area').then((module) => module.AuthenticatedAreaPage),
     canActivate: [authenticatedSessionGuard],
     title: 'Cartões e conexão — Finora',
   },

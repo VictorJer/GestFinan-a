@@ -37,7 +37,7 @@ public sealed class PostgreSqlFinancialUniquenessTests
     {
         await using var fixture = DisposablePostgresMigrationFixture.CreateValidated();
         await fixture.ResetToEmptySchemaAsync();
-        await fixture.Context.Database.MigrateAsync(PostgreSqlPersistenceTests.CoreMigrationId);
+        await fixture.Context.Database.MigrateAsync();
         await SeedValidGraphAsync(fixture.Context);
 
         // A mesma chave externa não pode produzir outra conexão, cartão ou movimento com UUID interno diferente.
@@ -151,7 +151,7 @@ public sealed class PostgreSqlFinancialUniquenessTests
     {
         await using var fixture = DisposablePostgresMigrationFixture.CreateValidated();
         await fixture.ResetToEmptySchemaAsync();
-        await fixture.Context.Database.MigrateAsync(PostgreSqlPersistenceTests.CoreMigrationId);
+        await fixture.Context.Database.MigrateAsync();
         await SeedValidGraphAsync(fixture.Context);
 
         await Task.WhenAll(

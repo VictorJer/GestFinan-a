@@ -46,6 +46,15 @@ function cardResponse(name = 'Cartão sintético'): object {
     name,
     lastFour: '1234',
     currencyCode: 'BRL',
+    totalCreditLimit: null,
+    totalCreditLimitCurrencyCode: null,
+    totalCreditLimitConfirmedAtUtc: null,
+    availableCreditLimit: null,
+    availableCreditLimitCurrencyCode: null,
+    availableCreditLimitConfirmedAtUtc: null,
+    committedLimitPercent: null,
+    committedLimitPercentRange: null,
+    committedLimitConfirmedAtUtc: null,
   };
 }
 
@@ -92,15 +101,13 @@ describe('Estado de leituras de cartão e conexão', () => {
   it('modela conexão ausente e conexão ambígua sem inventar snapshots', () => {
     startSession();
     state.loadCards();
-    backend.expectOne(CARDS_URL).flush(
-      { title: 'synthetic not found' },
-      { status: 404, statusText: 'Not Found' },
-    );
+    backend
+      .expectOne(CARDS_URL)
+      .flush({ title: 'synthetic not found' }, { status: 404, statusText: 'Not Found' });
     state.loadConnectionState();
-    backend.expectOne(SYNC_STATE_URL).flush(
-      { title: 'synthetic conflict' },
-      { status: 409, statusText: 'Conflict' },
-    );
+    backend
+      .expectOne(SYNC_STATE_URL)
+      .flush({ title: 'synthetic conflict' }, { status: 409, statusText: 'Conflict' });
 
     expect(state.cards().status).toBe('not-found');
     expect(state.cards().snapshot).toBeNull();

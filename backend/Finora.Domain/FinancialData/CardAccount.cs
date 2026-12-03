@@ -44,6 +44,19 @@ public sealed class CardAccount
 
     public decimal? TotalCreditLimit { get; private set; }
 
+    // Cada limite conserva a própria prova de moeda, confirmação e coleta; legado sem esses dados segue desconhecido.
+    public DateTimeOffset? TotalCreditLimitConfirmedAtUtc { get; private set; }
+
+    public DateTimeOffset? AvailableCreditLimitConfirmedAtUtc { get; private set; }
+
+    public string? TotalCreditLimitCurrencyCode { get; private set; }
+
+    public string? AvailableCreditLimitCurrencyCode { get; private set; }
+
+    public Guid? TotalCreditLimitObservationId { get; private set; }
+
+    public Guid? AvailableCreditLimitObservationId { get; private set; }
+
     /// <summary>Cria a conta com valores originais, sem deduzir identidade por nome ou final do cartão.</summary>
     public static CardAccount Create(
         Guid id,
@@ -81,6 +94,50 @@ public sealed class CardAccount
         CurrencyCode = validated.CurrencyCode;
         Name = validated.Name;
         LastFour = validated.LastFour;
+    }
+
+    /// <summary>Confirma somente limites recebidos, preservando moeda, horário e coleta dos campos omitidos.</summary>
+    public void ConfirmCreditLimits(
+        decimal? totalCreditLimit,
+        decimal? availableCreditLimit,
+        string currencyCode,
+        DateTimeOffset confirmedAtUtc,
+        Guid observationId)
+    {
+        if (!totalCreditLimit.HasValue && !availableCreditLimit.HasValue)
+        {
+            return;
+        }
+
+        // Valida todos os metadados e valores antes de mutar qualquer campo para evitar confirmação parcial em memória.
+        EnsureRequired(currencyCode, nameof(currencyCode));
+        EnsureNonEmpty(observationId, nameof(observationId));
+        if (totalCreditLimit is { } total)
+        {
+            FinancialValueRules.EnsureNumeric19Scale4(total, nameof(totalCreditLimit));
+        }
+
+        if (availableCreditLimit is { } available)
+        {
+            FinancialValueRules.EnsureNumeric19Scale4(available, nameof(availableCreditLimit));
+        }
+
+        var utcConfirmation = confirmedAtUtc.ToUniversalTime();
+        if (totalCreditLimit is { } confirmedTotal)
+        {
+            TotalCreditLimit = confirmedTotal;
+            TotalCreditLimitCurrencyCode = currencyCode;
+            TotalCreditLimitConfirmedAtUtc = utcConfirmation;
+            TotalCreditLimitObservationId = observationId;
+        }
+
+        if (availableCreditLimit is { } confirmedAvailable)
+        {
+            AvailableCreditLimit = confirmedAvailable;
+            AvailableCreditLimitCurrencyCode = currencyCode;
+            AvailableCreditLimitConfirmedAtUtc = utcConfirmation;
+            AvailableCreditLimitObservationId = observationId;
+        }
     }
 
     /// <summary>Revalida identidade, ID opaco, moeda e limites monetários antes de cada gravação EF.</summary>

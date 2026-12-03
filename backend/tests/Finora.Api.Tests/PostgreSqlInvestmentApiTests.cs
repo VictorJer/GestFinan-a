@@ -235,7 +235,7 @@ public sealed class PostgreSqlInvestmentApiTests
         await AssertProblemAsync(limited, HttpStatusCode.TooManyRequests, "RATE_LIMITED");
     }
 
-    // Ausência da tabela nova no schema autenticado falha fechada com 503 sanitizado e sem provisionamento implícito.
+    // Uma tabela de carteira explicitamente ausente falha fechada e não é provisionada pela rota.
     [TestMethod]
     public async Task MissingInvestmentTableReturnsSanitizedUnavailable()
     {
@@ -243,9 +243,17 @@ public sealed class PostgreSqlInvestmentApiTests
         await fixture.SeedUserAsync();
         var token = await fixture.TokenAsync();
 
+        // Mantém autenticação e schema vigente, removendo apenas a tabela que a rota deve exigir.
+        await fixture.Context.Database.ExecuteSqlRawAsync("DROP TABLE \"Investment\";");
+
         using var response = await SendAsync(fixture.Client, HttpMethod.Get, "/api/investments", token);
 
         await AssertProblemAsync(response, HttpStatusCode.ServiceUnavailable, "DEPENDENCY_UNAVAILABLE");
+
+        // A leitura não deve criar automaticamente a tabela ausente nem mascarar a dependência.
+        var investmentTableExists = await fixture.Context.Database.SqlQueryRaw<bool>(
+            "SELECT to_regclass('public.\"Investment\"') IS NOT NULL AS \"Value\"").SingleAsync();
+        Assert.IsFalse(investmentTableExists);
     }
 
     // Cada request usa cabeçalhos isolados e inclui corpo somente para operações que o contrato permite.

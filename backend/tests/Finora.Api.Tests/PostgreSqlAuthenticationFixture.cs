@@ -40,14 +40,14 @@ internal sealed class PostgreSqlAuthenticationFixture : IAsyncDisposable
         Client = Factory.CreateClient();
     }
 
-    // Schema é aplicado explicitamente pela fixture, sem auto-migration na aplicação.
+    // Aplica a cadeia atual antes de iniciar a API de teste; a aplicação nunca migra no startup.
     internal static async Task<PostgreSqlAuthenticationFixture> CreateAsync(Action<IServiceCollection>? configure = null,
         Dictionary<string, string?>? apiConfiguration = null)
     {
         var settings = DisposablePostgresTestConfiguration.ReadRequired();
         var database = DisposablePostgresMigrationFixture.CreateValidated();
         await database.ResetToEmptySchemaAsync();
-        await database.Context.Database.MigrateAsync(PostgreSqlAuthenticationSessionTests.MigrationId);
+        await database.Context.Database.MigrateAsync();
         return new PostgreSqlAuthenticationFixture(database, settings.ConnectionString, configure, apiConfiguration);
     }
 

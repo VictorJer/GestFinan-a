@@ -48,6 +48,33 @@ body {
   background: linear-gradient(120deg, #8660d4, #6633a8);
 }
 
+/* Mantém a barra como meter nativo, com contraste visual e sem ocultar o valor textual acessível associado. */
+.finora-credit-limit-meter {
+  appearance: none;
+  border: 1px solid rgb(255 255 255 / 70%);
+  border-radius: 9999px;
+  background: rgb(255 255 255 / 22%);
+  color: #ffffff;
+}
+
+.finora-credit-limit-meter::-webkit-meter-bar {
+  border: 0;
+  border-radius: 9999px;
+  background: rgb(255 255 255 / 22%);
+}
+
+.finora-credit-limit-meter::-webkit-meter-optimum-value,
+.finora-credit-limit-meter::-webkit-meter-suboptimum-value,
+.finora-credit-limit-meter::-webkit-meter-even-less-good-value {
+  border-radius: 9999px;
+  background: #ffffff;
+}
+
+.finora-credit-limit-meter::-moz-meter-bar {
+  border-radius: 9999px;
+  background: #ffffff;
+}
+
 /* Mantém contraste legível em ações primárias bloqueadas sem esmaecer texto e fundo. */
 .finora-primary-disabled:disabled {
   background-color: var(--color-finora-lavender);

@@ -49,6 +49,26 @@ function syncStateResponse(overrides: Record<string, unknown> = {}): object {
   };
 }
 
+// Cria um cartão wire-format sintético e permite provar strings/escala sem fixtures financeiras reais.
+function cardWithLimits(overrides: Record<string, unknown>): Record<string, unknown> {
+  return {
+    id: 'a5a35003-cd81-4f07-9563-5710a034b78a',
+    name: 'Cartão sintético',
+    lastFour: '1234',
+    currencyCode: 'BRL',
+    totalCreditLimit: null,
+    totalCreditLimitCurrencyCode: null,
+    totalCreditLimitConfirmedAtUtc: null,
+    availableCreditLimit: null,
+    availableCreditLimitCurrencyCode: null,
+    availableCreditLimitConfirmedAtUtc: null,
+    committedLimitPercent: null,
+    committedLimitPercentRange: null,
+    committedLimitConfirmedAtUtc: null,
+    ...overrides,
+  };
+}
+
 // Fecha as leituras e a avaliação inicial para iniciar cada interação sobre um estado conhecido.
 function flushInitialPage(
   decision: 'not_required' | 'reauthorization_required' = 'not_required',
@@ -202,7 +222,7 @@ describe('Área protegida de cartões e conexão', () => {
         name: '<img src=x onerror=alert(1)>',
         lastFour: null,
         currencyCode: 'BRL',
-        availableCreditLimit: 5000,
+        unrecognizedCreditField: '5000',
         externalCardId: 'synthetic-external-card',
       },
       {
@@ -223,9 +243,144 @@ describe('Área protegida de cartões e conexão', () => {
     expect(root.textContent).toContain('BRL');
     expect(root.textContent).not.toContain('synthetic-external-card');
     expect(root.textContent).not.toContain('5000');
-    expect(root.textContent).not.toMatch(/R\$\s*[\d.,]+|limite|disponível para gasto/i);
+    expect(root.textContent).toContain('Percentual indisponível');
+    expect(root.textContent).toContain('Não informado');
+    expect(root.textContent).not.toMatch(/R\$\s*[\d.,]+|disponível para gasto/i);
     expect(root.textContent).not.toMatch(/\bbanco\b|\btitular\b|vencimento/i);
     expect(root.querySelectorAll('li.finora-card-illustration')).toHaveLength(2);
+  });
+
+  // A interface exibe percentuais, quatro casas por moeda e explicações fora da faixa sem limitar o texto verdadeiro.
+  it('renderiza limites exatos e meter acessível sem converter valores exibidos', () => {
+    const root = mountArea();
+    backend.expectOne(CARDS_URL).flush([
+      cardWithLimits({
+        name: 'Cartão BRL',
+        totalCreditLimit: '1200.0000',
+        totalCreditLimitCurrencyCode: 'BRL',
+        totalCreditLimitConfirmedAtUtc: '2026-12-01T11:30:00Z',
+        availableCreditLimit: '600.0000',
+        availableCreditLimitCurrencyCode: 'BRL',
+        availableCreditLimitConfirmedAtUtc: '2026-12-01T11:30:00Z',
+        committedLimitPercent: '50.00',
+        committedLimitPercentRange: 'withinRange',
+        committedLimitConfirmedAtUtc: '2026-12-01T11:30:00Z',
+      }),
+      cardWithLimits({
+        id: 'd446e873-2d5e-4c3a-a1f6-2a3c72a6c164',
+        name: 'Cartão JPY zero',
+        currencyCode: 'JPY',
+        totalCreditLimit: '0.0000',
+        totalCreditLimitCurrencyCode: 'JPY',
+        totalCreditLimitConfirmedAtUtc: '2026-12-01T11:30:00Z',
+        availableCreditLimit: '0.0000',
+        availableCreditLimitCurrencyCode: 'JPY',
+        availableCreditLimitConfirmedAtUtc: '2026-12-01T11:30:00Z',
+      }),
+      cardWithLimits({
+        id: '72e943ca-55b4-47a4-8935-a474ff0be88e',
+        name: 'Cartão sem comprometimento',
+        totalCreditLimit: '100.0000',
+        totalCreditLimitCurrencyCode: 'BRL',
+        totalCreditLimitConfirmedAtUtc: '2026-12-01T11:30:00Z',
+        availableCreditLimit: '100.0000',
+        availableCreditLimitCurrencyCode: 'BRL',
+        availableCreditLimitConfirmedAtUtc: '2026-12-01T11:30:00Z',
+        committedLimitPercent: '0.00',
+        committedLimitPercentRange: 'withinRange',
+        committedLimitConfirmedAtUtc: '2026-12-01T11:30:00Z',
+      }),
+      cardWithLimits({
+        id: 'a94f0859-c28e-48b9-af3e-337ef6198799',
+        name: 'Cartão totalmente comprometido',
+        totalCreditLimit: '100.0000',
+        totalCreditLimitCurrencyCode: 'BRL',
+        totalCreditLimitConfirmedAtUtc: '2026-12-01T11:30:00Z',
+        availableCreditLimit: '0.0000',
+        availableCreditLimitCurrencyCode: 'BRL',
+        availableCreditLimitConfirmedAtUtc: '2026-12-01T11:30:00Z',
+        committedLimitPercent: '100.00',
+        committedLimitPercentRange: 'withinRange',
+        committedLimitConfirmedAtUtc: '2026-12-01T11:30:00Z',
+      }),
+      cardWithLimits({
+        id: 'f4f8d181-b976-4b88-a7a1-510e644d90df',
+        name: 'Cartão fora da faixa',
+        totalCreditLimit: '100.0000',
+        totalCreditLimitCurrencyCode: 'BRL',
+        totalCreditLimitConfirmedAtUtc: '2026-12-01T11:30:00Z',
+        availableCreditLimit: '150.0000',
+        availableCreditLimitCurrencyCode: 'BRL',
+        availableCreditLimitConfirmedAtUtc: '2026-12-01T11:30:00Z',
+        committedLimitPercent: '-50.00',
+        committedLimitPercentRange: 'belowZero',
+        committedLimitConfirmedAtUtc: '2026-12-01T11:30:00Z',
+      }),
+      cardWithLimits({
+        id: 'de583c30-496c-4e24-8e8e-8d8bc4cc034b',
+        name: 'Cartão disponível negativo',
+        totalCreditLimit: '100.0000',
+        totalCreditLimitCurrencyCode: 'USD',
+        totalCreditLimitConfirmedAtUtc: '2026-12-01T11:30:00Z',
+        availableCreditLimit: '-25.0000',
+        availableCreditLimitCurrencyCode: 'USD',
+        availableCreditLimitConfirmedAtUtc: '2026-12-01T11:30:00Z',
+        committedLimitPercent: '125.00',
+        committedLimitPercentRange: 'above100',
+        committedLimitConfirmedAtUtc: '2026-12-01T11:30:00Z',
+      }),
+      cardWithLimits({
+        id: 'a2e90599-b792-4f3d-9842-a8b4a526303e',
+        name: 'Cartão borda inferior',
+        totalCreditLimit: '100.0000',
+        totalCreditLimitCurrencyCode: 'BRL',
+        totalCreditLimitConfirmedAtUtc: '2026-12-01T11:30:00Z',
+        availableCreditLimit: '100.0001',
+        availableCreditLimitCurrencyCode: 'BRL',
+        availableCreditLimitConfirmedAtUtc: '2026-12-01T11:30:00Z',
+        committedLimitPercent: '0.00',
+        committedLimitPercentRange: 'belowZero',
+        committedLimitConfirmedAtUtc: '2026-12-01T11:30:00Z',
+      }),
+      cardWithLimits({
+        id: 'a76beec7-e97b-479b-84d8-4e26044fb714',
+        name: 'Cartão borda superior',
+        totalCreditLimit: '100.0000',
+        totalCreditLimitCurrencyCode: 'BRL',
+        totalCreditLimitConfirmedAtUtc: '2026-12-01T11:30:00Z',
+        availableCreditLimit: '-0.0001',
+        availableCreditLimitCurrencyCode: 'BRL',
+        availableCreditLimitConfirmedAtUtc: '2026-12-01T11:30:00Z',
+        committedLimitPercent: '100.00',
+        committedLimitPercentRange: 'above100',
+        committedLimitConfirmedAtUtc: '2026-12-01T11:30:00Z',
+      }),
+    ]);
+    backend.expectOne(SYNC_STATE_URL).flush(syncStateResponse());
+    backend.expectOne(ON_ENTRY_URL).flush({ decision: 'not_required' });
+    fixture!.detectChanges();
+
+    const meters = [...root.querySelectorAll('meter')];
+    expect(meters).toHaveLength(7);
+    expect(meters.map((meter) => meter.value)).toEqual([50, 0, 100, 0, 100, 0, 100]);
+    expect(meters[0]?.getAttribute('aria-valuetext')).toBe('50,00%');
+    expect(meters[1]?.getAttribute('aria-valuetext')).toBe('0,00%');
+    expect(meters[2]?.getAttribute('aria-valuetext')).toBe('100,00%');
+    expect(meters[4]?.getAttribute('aria-valuetext')).toBe('125,00%');
+    expect(meters[5]?.getAttribute('aria-valuetext')).toContain('abaixo de 0%');
+    expect(meters[6]?.getAttribute('aria-valuetext')).toContain('acima de 100%');
+    expect(root.textContent).toContain('BRL 1.200,0000');
+    expect(root.textContent).toContain('JPY 0,0000');
+    expect(root.textContent).toContain('USD -25,0000');
+    expect(root.textContent).toContain(
+      'O limite disponível informado excede o limite total informado.',
+    );
+    expect(root.textContent).toContain('O limite disponível informado é negativo.');
+    expect(root.textContent).toContain('diferença inferior a 0,01 ponto percentual');
+    expect(root.textContent).toContain('dez.');
+    expect(root.textContent).toContain('Percentual indisponível');
+    expect(root.textContent).not.toMatch(/gasto total|fatura|soma de movimentos/i);
+    expect(root.querySelector('[aria-valuenow]')).toBeNull();
   });
 
   // Falhas mostram mensagem fixa e mantêm o último cartão confirmado em vez de apagar ou inventar dados.

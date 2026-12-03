@@ -12,7 +12,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace Finora.Api.Tests;
 
-// Confirma no PostgreSQL que o filtro de cartão não revela se um ID está ausente ou pertence a outro titular.
+// Exercita consultas de movimentos no schema vigente, sem revelar IDs ausentes ou pertencentes a outro titular.
 [DoNotParallelize]
 [TestClass]
 public sealed class PostgreSqlTransactionsQueryTests
@@ -63,7 +63,7 @@ public sealed class PostgreSqlTransactionsQueryTests
     {
         await using var fixture = DisposablePostgresMigrationFixture.CreateValidated();
         await fixture.ResetToEmptySchemaAsync();
-        await fixture.Context.Database.MigrateAsync(PostgreSqlPersistenceTests.CoreMigrationId);
+        await fixture.Context.Database.MigrateAsync();
         await SeedTwoOwnersAsync(fixture.Context);
 
         var handler = new GetTransactionsQueryHandler(
@@ -94,7 +94,7 @@ public sealed class PostgreSqlTransactionsQueryTests
     {
         await using var fixture = DisposablePostgresMigrationFixture.CreateValidated();
         await fixture.ResetToEmptySchemaAsync();
-        await fixture.Context.Database.MigrateAsync(PostgreSqlPersistenceTests.CoreMigrationId);
+        await fixture.Context.Database.MigrateAsync();
         await SeedMovementGraphAsync(fixture.Context);
 
         var reader = new TransactionMovementReader(fixture.Context);
@@ -143,7 +143,7 @@ public sealed class PostgreSqlTransactionsQueryTests
     {
         await using var fixture = DisposablePostgresMigrationFixture.CreateValidated();
         await fixture.ResetToEmptySchemaAsync();
-        await fixture.Context.Database.MigrateAsync(PostgreSqlPersistenceTests.CoreMigrationId);
+        await fixture.Context.Database.MigrateAsync();
         await SeedFilterGraphAsync(fixture.Context);
 
         var reader = new TransactionMovementReader(fixture.Context);
@@ -187,7 +187,7 @@ public sealed class PostgreSqlTransactionsQueryTests
     {
         await using var fixture = DisposablePostgresMigrationFixture.CreateValidated();
         await fixture.ResetToEmptySchemaAsync();
-        await fixture.Context.Database.MigrateAsync(PostgreSqlPersistenceTests.CoreMigrationId);
+        await fixture.Context.Database.MigrateAsync();
         await SeedMovementGraphAsync(fixture.Context);
 
         // IDs crescentes compartilham a mesma data para provar ordenação determinística e leitura acima de 100 linhas.
@@ -233,7 +233,7 @@ public sealed class PostgreSqlTransactionsQueryTests
     {
         await using var fixture = DisposablePostgresMigrationFixture.CreateValidated();
         await fixture.ResetToEmptySchemaAsync();
-        await fixture.Context.Database.MigrateAsync(PostgreSqlPersistenceTests.CoreMigrationId);
+        await fixture.Context.Database.MigrateAsync();
         await SeedFilterGraphAsync(fixture.Context);
 
         var reader = new TransactionExportReader(fixture.Context);
@@ -307,7 +307,7 @@ public sealed class PostgreSqlTransactionsQueryTests
     {
         await using var fixture = DisposablePostgresMigrationFixture.CreateValidated();
         await fixture.ResetToEmptySchemaAsync();
-        await fixture.Context.Database.MigrateAsync(PostgreSqlPersistenceTests.CoreMigrationId);
+        await fixture.Context.Database.MigrateAsync();
         await SeedFilterGraphAsync(fixture.Context);
 
         fixture.Context.Set<FinancialTransaction>().AddRange(Enumerable.Range(1, 105).Select(index => CreateMovement(
@@ -391,7 +391,7 @@ public sealed class PostgreSqlTransactionsQueryTests
     {
         await using var fixture = DisposablePostgresMigrationFixture.CreateValidated();
         await fixture.ResetToEmptySchemaAsync();
-        await fixture.Context.Database.MigrateAsync(PostgreSqlPersistenceTests.CoreMigrationId);
+        await fixture.Context.Database.MigrateAsync();
         await SeedMovementGraphAsync(fixture.Context);
         using var cancellation = new CancellationTokenSource();
         var enumerator = new TransactionExportReader(fixture.Context)
@@ -465,7 +465,7 @@ public sealed class PostgreSqlTransactionsQueryTests
     {
         await using var fixture = DisposablePostgresMigrationFixture.CreateValidated();
         await fixture.ResetToEmptySchemaAsync();
-        await fixture.Context.Database.MigrateAsync(PostgreSqlPersistenceTests.CoreMigrationId);
+        await fixture.Context.Database.MigrateAsync();
         await SeedFilterGraphAsync(fixture.Context);
 
         var reader = new TransactionMovementReader(fixture.Context);
@@ -494,7 +494,7 @@ public sealed class PostgreSqlTransactionsQueryTests
     {
         await using var fixture = DisposablePostgresMigrationFixture.CreateValidated();
         await fixture.ResetToEmptySchemaAsync();
-        await fixture.Context.Database.MigrateAsync(PostgreSqlPersistenceTests.CoreMigrationId);
+        await fixture.Context.Database.MigrateAsync();
         await SeedFilterGraphAsync(fixture.Context);
 
         var listReader = new TransactionMovementReader(fixture.Context);
@@ -548,7 +548,7 @@ public sealed class PostgreSqlTransactionsQueryTests
     {
         await using var fixture = DisposablePostgresMigrationFixture.CreateValidated();
         await fixture.ResetToEmptySchemaAsync();
-        await fixture.Context.Database.MigrateAsync(PostgreSqlPersistenceTests.CoreMigrationId);
+        await fixture.Context.Database.MigrateAsync();
         await SeedDashboardGraphAsync(fixture.Context);
 
         var result = await new TransactionDashboardReader(fixture.Context).ReadAsync(
@@ -605,7 +605,7 @@ public sealed class PostgreSqlTransactionsQueryTests
     {
         await using var fixture = DisposablePostgresMigrationFixture.CreateValidated();
         await fixture.ResetToEmptySchemaAsync();
-        await fixture.Context.Database.MigrateAsync(PostgreSqlPersistenceTests.CoreMigrationId);
+        await fixture.Context.Database.MigrateAsync();
         await SeedFilterGraphAsync(fixture.Context);
 
         var reader = new TransactionMovementReader(fixture.Context);
