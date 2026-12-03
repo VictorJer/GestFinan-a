@@ -37,7 +37,7 @@ A API SHALL verificar a propriedade antes de retornar ou alterar um recurso fina
 - **THEN** recebe 403 sanitizado, sem sugerir que um recurso alheio exista
 
 ### Requirement: CORS de origem explícita
-A API SHALL conceder acesso CORS somente a origens exatas configuradas, com métodos e cabeçalhos necessários às chamadas previstas; SHALL conceder `Idempotency-Key` apenas no preflight de `POST` às duas operações autenticadas de solicitação de sincronização da conexão atual. SHALL não conceder origem curinga, ecoar origem arbitrária ou usar CORS em lugar de autenticação. Sem origens configuradas, SHALL não conceder acesso CORS.
+A API SHALL conceder acesso CORS somente a origens exatas configuradas, com métodos e cabeçalhos necessários às chamadas previstas; SHALL conceder `PUT` e `DELETE` apenas para itens da carteira manual em `/api/investments/{id}` e `Idempotency-Key` apenas no preflight de `POST` às duas operações autenticadas de solicitação de sincronização da conexão atual. SHALL não conceder origem curinga, ecoar origem arbitrária ou usar CORS em lugar de autenticação. Sem origens configuradas, SHALL não conceder acesso CORS.
 
 #### Scenario: Preflight de origem autorizada
 - **WHEN** um navegador envia preflight de origem configurada para método e cabeçalhos permitidos
@@ -62,6 +62,18 @@ A API SHALL conceder acesso CORS somente a origens exatas configuradas, com mét
 #### Scenario: Resposta efetiva da sincronização
 - **WHEN** uma origem configurada envia o `POST` de sincronização com `Origin`, Bearer e chave de idempotência válidos
 - **THEN** a resposta HTTP, inclusive erros tratados da operação, contém a permissão CORS de origem aplicável sem tornar a operação anônima nem criar nova intenção numa repetição com a mesma chave
+
+#### Scenario: Edição e exclusão de item da carteira no navegador
+- **WHEN** uma origem configurada solicita preflight para `PUT` com `Authorization` e `Content-Type` ou `DELETE` com `Authorization` em `/api/investments/{id}`
+- **THEN** a resposta concede origem, o método solicitado e os cabeçalhos permitidos sem exigir Bearer no preflight, permitindo ao navegador enviar a operação efetiva autenticada
+
+#### Scenario: Concessão limitada a rota, método e origem
+- **WHEN** uma origem não configurada, uma lista vazia ou uma origem configurada em outra rota (inclusive `/api/investments` e caminhos vizinhos) solicita `PUT` ou `DELETE`
+- **THEN** a API não concede a combinação de origem e método para esse preflight; `Idempotency-Key` continua indisponível para operações da carteira
+
+#### Scenario: Resposta efetiva protegida e falha de carteira
+- **WHEN** uma origem configurada envia `PUT` ou `DELETE` a `/api/investments/{id}` com Bearer válido ou inválido
+- **THEN** a resposta efetiva, inclusive 401/404/429 ou outra falha tratada, concede somente a origem configurada, preserva o contrato HTTP e não torna a operação anônima nem altera a regra de propriedade
 
 ### Requirement: Erros HTTP sanitizados e rastreáveis
 A API SHALL usar `application/problem+json` nos erros tratados, com status, título/código estáveis e traceId não sensível. SHALL distinguir entrada inválida (400), sessão inválida (401), permissão insuficiente (403), recurso inacessível (404), conflito (409), excesso de solicitações (429), falha inesperada (500) e dependência indisponível (503), sem refletir valores recebidos ou exceções brutas.
